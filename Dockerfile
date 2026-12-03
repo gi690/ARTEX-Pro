@@ -7,6 +7,28 @@
 #
 # 本地镜像构建请先用 build.sh 编译匹配架构的二进制，再按 README 的 Compose 命令构建。
 ARG ZAP_VERSION=2.17.0
+
+# 在镜像内从源码编译（Railway 等无预编译产物的平台使用）。
+# 前端静态导出后嵌入 server/webui/dist，再以 embedui 标签编译纯 Go 单二进制，参数与 build.sh 一致。
+FROM --platform=$BUILDPLATFORM node:20-bookworm-slim AS web-build
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build:static
+
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS go-build
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+COPY --from=web-build /src/web/out/ server/webui/dist/
+COPY VERSION /tmp/VERSION
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -tags embedui -trimpath \
+    -ldflags "-s -w -buildid= -X main.version=$(tr -d '[:space:]' < /tmp/VERSION)" \
+    -o /out/artex ./cmd/artex
+
 FROM ghcr.io/zaproxy/zaproxy:${ZAP_VERSION} AS zap-runtime
 ARG ZAP_VERSION=2.17.0
 ARG ZAP_MCP_ADDON_VERSION=0.4.0
@@ -77,8 +99,7 @@ ENV NODE_PATH="/usr/lib/node_modules"
 ENV PATH="/opt/zap:${PATH}"
 WORKDIR /app
 COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
-# 预编译好的对应架构二进制（dist/amd64/artex 或 dist/arm64/artex）
-COPY dist/${TARGETARCH}/artex /app/artex
+COPY --from=go-build /out/artex /app/artex
 # 守护启动脚本：进程退出后按退出码决定是否重新拉起，页面一键更新靠它完成换装。
 # 它同时负责把 SIGTERM 转发给 artex —— docker stop 只把信号发给 PID 1，
 # 不转发的话 artex 收不到、做不了优雅关闭，10 秒后被 SIGKILL 硬杀。

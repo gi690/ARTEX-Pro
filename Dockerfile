@@ -32,11 +32,13 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -tags embedui -trimpa
 FROM ghcr.io/zaproxy/zaproxy:${ZAP_VERSION} AS zap-runtime
 ARG ZAP_VERSION=2.17.0
 ARG ZAP_MCP_ADDON_VERSION=0.4.0
-RUN zap.sh -cmd -silent -addoninstall mcp \
+# 直接下载固定版本的 add-on：`-addoninstall mcp` 总是装 marketplace 最新版（已是 0.5.0），
+# 与下面对 ${ZAP_MCP_ADDON_VERSION} 的校验不符会让构建失败。
+RUN curl -fsSL "https://github.com/zaproxy/zap-extensions/releases/download/mcp-v${ZAP_MCP_ADDON_VERSION}/mcp-alpha-${ZAP_MCP_ADDON_VERSION}.zap" \
+      -o "/zap/plugin/mcp-alpha-${ZAP_MCP_ADDON_VERSION}.zap" \
     && installed_addons="$(zap.sh -cmd -silent -addonlist)" \
     && printf '%s\n' "$installed_addons" \
       | grep -Eiq "mcp.*${ZAP_MCP_ADDON_VERSION}|${ZAP_MCP_ADDON_VERSION}.*mcp" \
-    && cp /home/zap/.ZAP/plugin/*.zap /zap/plugin/ \
     && cp /usr/share/common-licenses/Apache-2.0 /zap/ApacheLicense-2.0.txt \
     && curl -fsSL "https://raw.githubusercontent.com/zaproxy/zaproxy/v${ZAP_VERSION}/LEGALNOTICE.md" -o /zap/LEGALNOTICE.md
 

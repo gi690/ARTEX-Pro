@@ -352,6 +352,12 @@ func (s *Server) agentRunSeconds(key string) int {
 	return a.RunSecs
 }
 
+// allowsKeylessCustomOpenAI permits an omitted key only for an explicitly configured OpenAI-compatible endpoint.
+// Official OpenAI endpoints and other providers still require credentials.
+func allowsKeylessCustomOpenAI(cfg agent.Config) bool {
+	return cfg.Format == llm.FormatOpenAI && strings.TrimSpace(cfg.BaseURL) != ""
+}
+
 // loadLLMConfig reads the active LLM profile from PG (llm_profiles).
 func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	p, err := s.m.pg.ActiveProfile()
@@ -367,7 +373,7 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	s.applyProfileRetry(&cfg, p)
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && !allowsKeylessCustomOpenAI(cfg) {
 		return cfg, false
 	}
 	s.cfgMu.Lock()
@@ -538,7 +544,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	s.applyProfileRetry(&cfg, p)
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && !allowsKeylessCustomOpenAI(cfg) {
 		return cfg, false
 	}
 	return cfg, true
@@ -1413,8 +1419,8 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		cfg.APIKey = s.llmCfg.APIKey // keep existing key if not re-entered
 		s.cfgMu.Unlock()
 	}
-	if cfg.APIKey == "" {
-		writeErr(w, 400, "api_key required")
+	if cfg.APIKey == "" && !allowsKeylessCustomOpenAI(cfg) {
+		writeErr(w, 400, "api_key required (unless using a custom OpenAI-compatible base URL)")
 		return
 	}
 	// Validate provider construction before persisting it as the active profile.
@@ -1489,8 +1495,8 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		cfg.APIKey = s.llmCfg.APIKey
 		s.cfgMu.Unlock()
 	}
-	if cfg.APIKey == "" {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "未提供 API Key"})
+	if cfg.APIKey == "" && !allowsKeylessCustomOpenAI(cfg) {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "此配置需要 API Key；自定义 OpenAI-compatible Base URL 可留空"})
 		return
 	}
 	// 重试参数【不】带进连接测试:测试有 30s 硬超时,把配置的重试次数/长间隔叠上去

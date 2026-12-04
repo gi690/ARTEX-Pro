@@ -345,6 +345,14 @@ type quotaAwareTransport struct {
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Norma formats an empty API key as `Authorization: Bearer `. Some local
+	// OpenAI-compatible servers reject even that empty credential header. Keep
+	// real credentials untouched, but omit the header when it contains no token.
+	if strings.TrimSpace(req.Header.Get("Authorization")) == "Bearer" {
+		req = req.Clone(req.Context())
+		req.Header = req.Header.Clone()
+		req.Header.Del("Authorization")
+	}
 	var err error
 	req, err = applyDeliveryReportReasoningOverride(req)
 	if err != nil {

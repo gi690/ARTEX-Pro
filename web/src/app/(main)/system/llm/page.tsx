@@ -75,11 +75,18 @@ function cooldownText(secs: number) {
 // 其余状态来自轮询的熔断记录（轮询关着时不会产生新记录，此时「正常」= 没有已知故障）。
 type Health = { label: string; cls: string; hint?: string };
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
-  if (!p.api_key_hint) {
+  if (!p.api_key_hint && !(p.format === "openai" && Boolean(p.base_url?.trim()))) {
     return {
       label: "未配置 Key",
       cls: "border-muted-foreground/40 text-muted-foreground",
-      hint: "未填 API Key，无法调用",
+      hint: "该服务商需要 API Key",
+    };
+  }
+  if (!p.api_key_hint && p.format === "openai" && Boolean(p.base_url?.trim())) {
+    return {
+      label: "无 Key · 自定义端点",
+      cls: "border-muted-foreground/40 text-muted-foreground",
+      hint: "自定义 OpenAI-compatible 端点允许不填写 API Key",
     };
   }
   if (m?.state === "tripped") {
@@ -595,11 +602,11 @@ function ProfileSheet({
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-api-key">API Key</Label>
+            <Label htmlFor="p-api-key">API Key（自定义 OpenAI 端点可留空）</Label>
             <Input
               id="p-api-key"
               type="password"
-              placeholder={keyHint ? `已设置（${keyHint}），留空保持不变` : "sk-…"}
+              placeholder={keyHint ? `已设置（${keyHint}），留空保持不变` : format === "openai" && baseUrl.trim() ? "可选；无鉴权端点留空" : "sk-…"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
             />

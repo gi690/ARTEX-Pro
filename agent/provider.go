@@ -545,19 +545,18 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// 一套发头逻辑;未配 SessionHeaderKey 的端点不读它,无副作用。
 	ctx = transcript.WithSessionID(ctx, "conntest-"+transcript.NewSessionID())
 	start := time.Now()
-	// MaxTokens 要给足：推理模型(如 deepseek-v4-pro)在给出答案前会先产出一大段
-	// 思考(实测对一句 "ping" 也能烧 ~2900 token)。若只给 32,模型会一直卡在"思考阶段"
-	// 就撞到输出上限(finish=length)、被截断,连接测试虽仍算通(err=nil)但显示成
-	// "已中断/length/resume" 一团糟。给足预算让它把 OK 干净吐完(finish=stop)。
-	// EscalateMaxTokens 保持 false:不因截断而抬额重试,避免 resume 循环空烧。
+	// Keep the probe small and predictable. Local OpenAI-compatible servers often
+	// have an 8K context and may stall or return an empty completion when the
+	// connection test requests an 8192-token output budget. A short English probe
+	// with a 100-token cap is sufficient to verify that the endpoint returns text.
 	reply, err := agentcore.Run(ctx, agentcore.Options{
 		Provider:       prov,
-		SystemPrompt:   []string{"你是连接测试。直接输出两个字符 OK 即可，不要思考、不要解释、不要别的。"},
+		SystemPrompt:   []string{"You are checking the connection. Reply with OK only."},
 		PermissionMode: acperm.ModeBypass,
 		MaxTurns:       1,
-		MaxTokens:      8192,
-		NonStreaming:   !c.Stream, // 用该 profile 的真实收发模式做连接测试
-	}, "ping")
+		MaxTokens:      100,
+		NonStreaming:   !c.Stream, // use the profile's configured transport mode
+	}, "Say OK")
 	lat := time.Since(start)
 	if err != nil {
 		return lat, "", err

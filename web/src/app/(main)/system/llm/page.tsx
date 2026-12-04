@@ -317,22 +317,22 @@ function ProfileSheet({
   onSaved: (id: string) => void;
 }) {
   const isNew = !profile;
-  const [name, setName] = React.useState("");
-  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses">("anthropic");
-  const [model, setModel] = React.useState("");
-  const [baseUrl, setBaseUrl] = React.useState("");
+  const [name, setName] = React.useState("Plugged MiST-8B");
+  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses">("openai");
+  const [model, setModel] = React.useState("mist-8b-uncensored");
+  const [baseUrl, setBaseUrl] = React.useState("http://pl5.plugged.host:45561/v1");
   const [proxy, setProxy] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [keyHint, setKeyHint] = React.useState("");
   const [rps, setRps] = React.useState("0");
   const [rpm, setRpm] = React.useState("0");
-  const [cw, setCw] = React.useState("0"); // 上下文窗口(K tokens);0=默认200K
+  const [cw, setCw] = React.useState("8"); // Plugged MiST-8B context window in K tokens
   const [thinkingType, setThinkingType] = React.useState(NONE);
   const [effort, setEffort] = React.useState(NONE);
-  const [priority, setPriority] = React.useState("0"); // 轮询顺位;越大越先
+  const [priority, setPriority] = React.useState("3"); // 轮询顺位;越大越先
   const [poolExclude, setPoolExclude] = React.useState(false);
-  const [streaming, setStreaming] = React.useState(true); // true=流式(默认);false=非流式
-  const [maxTokens, setMaxTokens] = React.useState("0"); // 单次回复输出上限;0=不发送
+  const [streaming, setStreaming] = React.useState(false); // non-streaming is more compatible with the default local endpoint
+  const [maxTokens, setMaxTokens] = React.useState("100"); // safe initial test/output cap
   const [maxTokensField, setMaxTokensField] = React.useState(NONE); // 上限用哪个字段名;NONE=max_tokens
   const [sessionHeaderKey, setSessionHeaderKey] = React.useState(""); // 自定义会话头名;空=不发送
   const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // 本配置的重试覆盖;全 0=跟随全局
@@ -346,20 +346,20 @@ function ProfileSheet({
   // 就是一次干净的开始，不会留下上一个配置的残影。
   React.useEffect(() => {
     if (!open) return;
-    setName(profile?.name ?? "");
-    setFormat(profile?.format === "openai" || profile?.format === "openai-responses" ? profile.format : "anthropic");
-    setModel(profile?.model ?? "");
-    setBaseUrl(profile?.base_url ?? "");
+    setName(profile?.name ?? "Plugged MiST-8B");
+    setFormat(profile ? (profile.format === "openai" || profile.format === "openai-responses" ? profile.format : "anthropic") : "openai");
+    setModel(profile?.model ?? "mist-8b-uncensored");
+    setBaseUrl(profile?.base_url ?? "http://pl5.plugged.host:45561/v1");
     setProxy(profile?.proxy ?? "");
     setRps(String(profile?.rate_per_second ?? 0));
     setRpm(String(profile?.rate_per_minute ?? 0));
-    setCw(String(profile?.context_window_k ?? 0));
+    setCw(String(profile?.context_window_k ?? 8));
     setThinkingType(fromStore(profile?.thinking_type));
     setEffort(fromStore(profile?.reasoning_effort));
-    setPriority(String(profile?.priority ?? 0));
+    setPriority(String(profile?.priority ?? 3));
     setPoolExclude(profile?.pool_exclude ?? false);
-    setStreaming(profile?.streaming ?? true);
-    setMaxTokens(String(profile?.max_tokens ?? 0));
+    setStreaming(profile?.streaming ?? false);
+    setMaxTokens(String(profile?.max_tokens ?? 100));
     setMaxTokensField(fromStore(profile?.max_tokens_field));
     setSessionHeaderKey(profile?.session_header_key ?? "");
     setRetry(profile?.retry ?? ZERO_OVERRIDE);
@@ -388,6 +388,31 @@ function ProfileSheet({
       toast.error(`加载模型出错：${(e as Error).message}`);
     } finally {
       setLoadingModels(false);
+    }
+  }
+
+  async function autoConnectAI() {
+    if (testing || loadingModels) return;
+    setTesting(true);
+    try {
+      const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      const discovered = r.ok ? (r.models ?? []) : [];
+      const selected = discovered.find((m) => m === model.trim()) ?? discovered[0] ?? model.trim();
+      if (!selected) throw new Error(r.error ?? "No model was discovered. Enter a model ID first.");
+      setModel(selected);
+      const test = await api.testLLM(
+        format, selected, baseUrl, apiKey, proxy,
+        toStore(thinkingType), toStore(effort), profileId, false, sessionHeaderKey.trim(),
+      );
+      if (!test.ok) throw new Error(test.error ?? "The endpoint did not return usable text.");
+      setStreaming(false);
+      toast.success(`AI connected · ${test.latency_ms ?? "?"}ms · ${test.model ?? selected}`, {
+        description: test.reply ? `Reply: ${test.reply}` : "The endpoint returned a valid response.",
+      });
+    } catch (e) {
+      toast.error(`Auto-connect failed: ${(e as Error).message}`);
+    } finally {
+      setTesting(false);
     }
   }
 
@@ -775,6 +800,10 @@ function ProfileSheet({
         </div>
 
         <div className="flex gap-2 border-t px-4 py-3">
+          <Button variant="outline" onClick={autoConnectAI} disabled={testing || loadingModels}>
+            {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+            {testing ? "Connecting…" : "Auto-connect AI"}
+          </Button>
           <Button variant="outline" onClick={testConnection} disabled={testing}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
             {testing ? "测试中…" : "测试连接"}

@@ -1426,3 +1426,28 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_batch
     ON notification_deliveries(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
     ON notification_deliveries(channel_id, id DESC);
+
+
+-- =====================================================================
+-- N. Shared knowledge library (cross-conversation notes and checkpoints)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS knowledge_items (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'note' CHECK (kind IN ('note','checkpoint')),
+    topic TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    tags TEXT[] NOT NULL DEFAULT '{}',
+    source_conversation_id BIGINT REFERENCES conversations(id) ON DELETE SET NULL,
+    checkpoint_state JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_updated ON knowledge_items(updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_topic ON knowledge_items(topic);
+CREATE INDEX IF NOT EXISTS idx_knowledge_tags ON knowledge_items USING GIN(tags);
+CREATE INDEX IF NOT EXISTS idx_knowledge_source ON knowledge_items(source_conversation_id)
+    WHERE source_conversation_id IS NOT NULL;
+DROP TRIGGER IF EXISTS trg_knowledge_items_upd ON knowledge_items;
+CREATE TRIGGER trg_knowledge_items_upd BEFORE UPDATE ON knowledge_items
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();

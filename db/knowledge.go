@@ -52,7 +52,7 @@ func (d *DB) ListKnowledge(query, kind string, limit int) ([]*KnowledgeItem, err
 	query = strings.TrimSpace(query)
 	rows, err := d.Query(`SELECT `+knowledgeColumns+` FROM knowledge_items
 WHERE ($1 = '' OR title ILIKE '%' || $1 || '%' OR topic ILIKE '%' || $1 || '%'
- OR content ILIKE '%' || $1 || '%' OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%'))
+ OR content ILIKE '%' || $1 || '%' OR EXISTS (SELECT 1 FROM unnest(tags) AS tag(value) WHERE value ILIKE '%' || $1 || '%'))
 AND ($2 = '' OR kind = $2)
 ORDER BY updated_at DESC, id DESC LIMIT $3`, query, kind, limit)
 	if err != nil { return nil, err }

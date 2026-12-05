@@ -23,6 +23,7 @@ import {
 import { toast } from "sonner";
 
 import { MentionTextarea } from "@/components/mention-textarea";
+import { KnowledgeLibrary } from "@/components/knowledge-library";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import { TodoPopover } from "@/components/todo-popover";
 import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
@@ -1382,6 +1383,7 @@ export default function ChatPage() {
             <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
               <PlusIcon /> 新建对话
             </Button>
+            <KnowledgeLibrary conversationId={selectedId} />
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
               onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}

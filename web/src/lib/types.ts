@@ -757,6 +757,19 @@ export interface FindingRetest {
   finished_at: string | null;
 }
 
+export interface KnowledgeItem {
+  id: number;
+  kind: "note" | "checkpoint";
+  topic: string;
+  title: string;
+  content: string;
+  tags: string[];
+  source_conversation_id?: number;
+  checkpoint_state: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Conversation {
   id: number;
   running?: boolean; // live server state, returned with the conversation list

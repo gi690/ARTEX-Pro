@@ -53,6 +53,7 @@ func (s *Server) pgCreateKnowledge(w http.ResponseWriter, r *http.Request) {
 	req.Kind = strings.TrimSpace(req.Kind); if req.Kind == "" { req.Kind = "note" }
 	if req.Kind != "note" && req.Kind != "checkpoint" { writeErr(w, 400, "kind must be note or checkpoint"); return }
 	req.Topic, req.Title = strings.TrimSpace(req.Topic), strings.TrimSpace(req.Title)
+	if req.Tags == nil { req.Tags = []string{} }
 	if req.Title == "" || utf8.RuneCountInString(req.Title) > 200 { writeErr(w, 400, "title is required and must be at most 200 characters"); return }
 	if utf8.RuneCountInString(req.Topic) > 120 { writeErr(w, 400, "topic must be at most 120 characters"); return }
 	if utf8.RuneCountInString(req.Content) > 30000 { writeErr(w, 400, "content must be at most 30000 characters"); return }

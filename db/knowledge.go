@@ -48,7 +48,7 @@ func scanKnowledge(row interface{ Scan(...any) error }) (*KnowledgeItem, error) 
 }
 
 func (d *DB) ListKnowledge(query, kind string, limit int) ([]*KnowledgeItem, error) {
-	if limit < 1 || limit > 100 { limit = 50 }
+	if limit < 1 || limit > 5000 { limit = 50 }
 	query = strings.TrimSpace(query)
 	rows, err := d.Query(`SELECT `+knowledgeColumns+` FROM knowledge_items
 WHERE ($1 = '' OR title ILIKE '%' || $1 || '%' OR topic ILIKE '%' || $1 || '%'

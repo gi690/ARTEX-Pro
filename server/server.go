@@ -867,6 +867,14 @@ func (s *Server) Handler() http.Handler {
 	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
 	mux.HandleFunc("DELETE /api/tasks/{id}", s.pgDeleteTask)
 	// Agents
+	// shared knowledge library (available across all conversations)
+	mux.HandleFunc("GET /api/knowledge", s.pgListKnowledge)
+	mux.HandleFunc("POST /api/knowledge", s.pgCreateKnowledge)
+	mux.HandleFunc("GET /api/knowledge/export.md", s.pgExportKnowledge)
+	mux.HandleFunc("GET /api/knowledge/{id}", s.pgGetKnowledge)
+	mux.HandleFunc("PATCH /api/knowledge/{id}", s.pgUpdateKnowledge)
+	mux.HandleFunc("DELETE /api/knowledge/{id}", s.pgDeleteKnowledge)
+
 	// conversations (chat page)
 	mux.HandleFunc("GET /api/conversations", s.pgListConversations)
 	mux.HandleFunc("POST /api/conversations", s.pgCreateConversation)

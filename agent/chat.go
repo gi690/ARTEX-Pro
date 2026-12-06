@@ -25,9 +25,9 @@ import (
 type chatTokenModeContextKey struct{}
 
 // WithChatTokenMode applies a per-turn token budget to interactive chat only.
-// Supported modes are "low" and "high"; unknown values leave provider defaults.
+// Supported modes are "low", "high", and "ultra"; unknown values leave provider defaults.
 func WithChatTokenMode(ctx context.Context, mode string) context.Context {
-	if mode != "low" && mode != "high" {
+	if mode != "low" && mode != "high" && mode != "ultra" {
 		return ctx
 	}
 	return context.WithValue(ctx, chatTokenModeContextKey{}, mode)

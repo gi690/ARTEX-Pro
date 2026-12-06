@@ -202,6 +202,9 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 		} `json:"promptFeedback"`
 	}
 	if err:=json.Unmarshal(raw,&data); err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: decode response: %w",err) }
+	// Google can include usageMetadata even when promptFeedback blocks the
+	// request. Preserve those billable token counts for the always-on ledger.
+	usage:=llm.Usage{InputTokens:data.UsageMetadata.PromptTokenCount,OutputTokens:data.UsageMetadata.CandidatesTokenCount,CacheReadTokens:data.UsageMetadata.CachedContentTokenCount}
 	if len(data.Candidates)==0 {
 		reason:=strings.TrimSpace(data.PromptFeedback.BlockReason); if reason=="" { reason="no candidate returned" }
 		detail:=strings.TrimSpace(data.PromptFeedback.BlockReasonMessage)
@@ -212,8 +215,8 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 			}
 		}
 		if detail=="" && len(ratings)>0 { detail="prompt safety ratings: "+strings.Join(ratings,", ") }
-		if detail!="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s): %s; inspect the system instruction and conversation content",reason,detail) }
-		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s); inspect the system instruction and conversation content",reason)
+		if detail!="" { return llm.Message{},"",usage,fmt.Errorf("gemini: prompt blocked (%s): %s; inspect the system instruction and conversation content",reason,detail) }
+		return llm.Message{},"",usage,fmt.Errorf("gemini: prompt blocked (%s); inspect the system instruction and conversation content",reason)
 	}
 	if reason:=strings.TrimSpace(data.Candidates[0].FinishReason); reason=="PROHIBITED_CONTENT" || reason=="SPII" || reason=="SAFETY" {
 		var ratings []string
@@ -222,7 +225,7 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 		}
 		detail:="response blocked"
 		if len(ratings)>0 { detail += ": "+strings.Join(ratings,", ") }
-		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: %s (%s)",detail,reason)
+		return llm.Message{},"",usage,fmt.Errorf("gemini: %s (%s)",detail,reason)
 	}
 	var blocks []llm.ContentBlock
 	callIndex:=0
@@ -234,7 +237,6 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 			blocks=append(blocks,llm.ContentBlock{Type:llm.BlockToolUse,ID:id,Name:part.FunctionCall.Name,Input:args,Signature:part.ThoughtSignature})
 		}
 	}
-	usage:=llm.Usage{InputTokens:data.UsageMetadata.PromptTokenCount,OutputTokens:data.UsageMetadata.CandidatesTokenCount,CacheReadTokens:data.UsageMetadata.CachedContentTokenCount}
 	stop:=strings.ToLower(data.Candidates[0].FinishReason)
 	if stop=="" || stop=="stop" { stop="end_turn" }
 	for _,b:=range blocks { if b.Type==llm.BlockToolUse { stop="tool_use"; break } }
@@ -251,7 +253,15 @@ func (p *geminiProvider) Complete(ctx context.Context, req llm.CompletionRequest
 func (p *geminiProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent,error] {
 	return func(yield func(llm.StreamEvent,error) bool) {
 		message,stop,usage,err:=p.generate(ctx,req)
-		if err!=nil { yield(llm.StreamEvent{},err); return }
+		if err!=nil {
+			// Emit usage before the error when Google reports prompt-token
+			// metadata for a blocked request; Recorder folds it into llm_usage.
+			if usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens > 0 {
+				yield(llm.StreamEvent{Type:llm.SEMessageStart,Usage:usage},nil)
+			}
+			yield(llm.StreamEvent{},err)
+			return
+		}
 		if !yield(llm.StreamEvent{Type:llm.SEMessageStart,Usage:llm.Usage{InputTokens:usage.InputTokens,CacheReadTokens:usage.CacheReadTokens,CacheWriteTokens:usage.CacheWriteTokens}},nil) { return }
 		for _,b:=range message.Content {
 			switch b.Type {

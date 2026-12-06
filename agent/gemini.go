@@ -126,13 +126,67 @@ func (p *geminiProvider) fitInputToBudget(ctx context.Context, request geminiReq
 		count, err = p.countInputTokens(ctx, request)
 		if err != nil { return request, 0, err }
 	}
+	// Tool names and parameter structure are preserved, but verbose prose in
+	// tool descriptions/schema descriptions is compacted as a Gemini-only
+	// transport optimization. This keeps every registered tool available while
+	// reducing declaration overhead counted against Gemini's input budget.
+	if count > limit && len(request.Tools) > 0 {
+		request.Tools = compactGeminiToolDescriptions(request.Tools)
+		count, err = p.countInputTokens(ctx, request)
+		if err != nil { return request, 0, err }
+	}
 	if count > limit {
 		return request, count, fmt.Errorf(
-			"gemini: system instructions and newest request exceed the safe input budget: %d tokens remain after removing older conversation history; cutoff is %d. Shorten the system prompt or current request",
+			"gemini: system prompt plus tool definitions and newest request still exceed the safe input budget: %d tokens remain after history and tool-description compaction; cutoff is %d. Worker role rules and operation constraints were retained",
 			count, limit,
 		)
 	}
 	return request, original, nil
+}
+
+// compactGeminiToolDescriptions keeps every function name and JSON parameter
+// shape intact while removing verbose prose that otherwise consumes Gemini's
+// shared prompt/tool input budget. It operates on the request copy, not the
+// provider's registered tools or any other LLM provider.
+func compactGeminiToolDescriptions(tools []geminiTool) []geminiTool {
+	out := make([]geminiTool, len(tools))
+	for i, tool := range tools {
+		out[i] = tool
+		out[i].FunctionDeclarations = make([]geminiFunctionDeclaration, len(tool.FunctionDeclarations))
+		for j, declaration := range tool.FunctionDeclarations {
+			d := declaration
+			if len([]rune(d.Description)) > 160 {
+				runes := []rune(d.Description)
+				d.Description = string(runes[:157]) + "..."
+			}
+			d.Parameters = compactGeminiSchemaDescriptions(d.Parameters)
+			out[i].FunctionDeclarations[j] = d
+		}
+	}
+	return out
+}
+
+func compactGeminiSchemaDescriptions(schema map[string]any) map[string]any {
+	if len(schema) == 0 { return schema }
+	out := make(map[string]any, len(schema))
+	for key, value := range schema {
+		if key == "description" { continue }
+		switch item := value.(type) {
+		case map[string]any:
+			out[key] = compactGeminiSchemaDescriptions(item)
+		case []any:
+			items := make([]any, len(item))
+			for i, child := range item {
+				if nested, ok := child.(map[string]any); ok {
+					items[i] = compactGeminiSchemaDescriptions(nested)
+				} else { items[i] = child }
+			}
+			out[key] = items
+		default:
+			out[key] = value
+		}
+	}
+	return out
 }
 
 func (p *geminiProvider) countInputTokens(ctx context.Context, request geminiRequest) (int, error) {

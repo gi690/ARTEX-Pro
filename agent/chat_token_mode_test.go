@@ -13,7 +13,8 @@ func TestChatModeMaxTokens(t *testing.T) {
 		{name: "low respects smaller configured cap", mode: "low", configured: 512, want: 512},
 		{name: "low reduces larger configured cap", mode: "low", configured: 8192, want: 1024},
 		{name: "high default", mode: "high", want: 4096},
-		{name: "high respects configured cap", mode: "high", configured: 2048, want: 2048},
+		{name: "high respects smaller configured cap", mode: "high", configured: 2048, want: 2048},
+		{name: "high caps larger configured value", mode: "high", configured: 8192, want: 4096},
 		{name: "unset preserves provider default", configured: 0, want: 0},
 	}
 	for _, tt := range tests {

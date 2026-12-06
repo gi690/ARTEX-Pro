@@ -105,7 +105,7 @@ func (p *geminiProvider) buildRequest(req llm.CompletionRequest) geminiRequest {
 				if b.Thinking != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Thinking, Thought:true}) }
 			case llm.BlockToolUse:
 				args := map[string]any{}
-				if len(b.Input)>0 { _ = json.Unmarshal(b.Input,&args) }
+				if len(b.Input)>0 { _ = json.Unmarshal(b.Input,&args) }; if args == nil { args = map[string]any{} }
 				content.Parts = append(content.Parts,geminiPart{FunctionCall:&geminiFunctionCall{ID:b.ID,Name:b.Name,Args:args}})
 			case llm.BlockToolResult:
 				name := toolNames[b.ToolUseID]; if name=="" { name="unknown_function" }

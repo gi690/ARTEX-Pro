@@ -71,6 +71,10 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	}
 
 	var sum string
+	hint := terminalReasonHint(reason)
+	if reason == harness.ReasonModelError && IsProviderSafetyBlock(term.Err) {
+		hint = providerSafetyBlockHint
+	}
 	if aborted {
 		_, short, _, ok := AbortReason(ctx)
 		if !ok {

@@ -167,3 +167,30 @@ func TestFirstLineCapsByRuneNotByte(t *testing.T) {
 		t.Fatalf("firstLine did not stop at newline: %q", got)
 	}
 }
+
+func TestProviderSafetyBlockDetection(t *testing.T) {
+	for _, message := range []string{
+		"gemini: prompt blocked (PROHIBITED_CONTENT)",
+		"gemini: response blocked",
+		"provider returned BLOCK_REASON_SAFETY",
+	} {
+		if !IsProviderSafetyBlock(errors.New(message)) {
+			t.Errorf("expected safety block for %q", message)
+		}
+	}
+	if IsProviderSafetyBlock(errors.New("connection reset by peer")) {
+		t.Fatal("transport failure must not be classified as a safety block")
+	}
+}
+
+func TestTerminalTextExplainsProviderSafetyBlock(t *testing.T) {
+	_, detail := terminalText(context.Background(), &harness.Terminal{
+		Reason: harness.ReasonModelError,
+		Err:    errors.New("gemini: prompt blocked (PROHIBITED_CONTENT); inspect the system instruction and conversation content"),
+	}, &runTrace{startedAt: time.Now()})
+	for _, want := range []string{"内容安全筛查", "PROHIBITED_CONTENT", "不会对同一请求自动重试", "不要尝试绕过模型安全限制"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("safety-block detail missing %q:\n%s", want, detail)
+		}
+	}
+}

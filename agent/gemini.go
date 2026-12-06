@@ -192,14 +192,37 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 				FunctionCall *struct { ID string `json:"id"`; Name string `json:"name"`; Args map[string]any `json:"args"` } `json:"functionCall"`
 			} `json:"parts"` } `json:"content"`
 			FinishReason string `json:"finishReason"`
+			SafetyRatings []struct { Category string `json:"category"`; Probability string `json:"probability"`; Blocked bool `json:"blocked"` } `json:"safetyRatings"`
 		} `json:"candidates"`
 		UsageMetadata struct { PromptTokenCount int `json:"promptTokenCount"`; CandidatesTokenCount int `json:"candidatesTokenCount"`; CachedContentTokenCount int `json:"cachedContentTokenCount"` } `json:"usageMetadata"`
-		PromptFeedback struct { BlockReason string `json:"blockReason"` } `json:"promptFeedback"`
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+			BlockReasonMessage string `json:"blockReasonMessage"`
+			SafetyRatings []struct { Category string `json:"category"`; Probability string `json:"probability"`; Blocked bool `json:"blocked"` } `json:"safetyRatings"`
+		} `json:"promptFeedback"`
 	}
 	if err:=json.Unmarshal(raw,&data); err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: decode response: %w",err) }
 	if len(data.Candidates)==0 {
 		reason:=strings.TrimSpace(data.PromptFeedback.BlockReason); if reason=="" { reason="no candidate returned" }
-		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: %s",reason)
+		detail:=strings.TrimSpace(data.PromptFeedback.BlockReasonMessage)
+		var ratings []string
+		for _, rating := range data.PromptFeedback.SafetyRatings {
+			if rating.Blocked || rating.Probability!="" {
+				ratings=append(ratings,fmt.Sprintf("%s=%s (blocked=%t)",rating.Category,rating.Probability,rating.Blocked))
+			}
+		}
+		if detail=="" && len(ratings)>0 { detail="prompt safety ratings: "+strings.Join(ratings,", ") }
+		if detail!="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s): %s",reason,detail) }
+		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s); inspect the system instruction and conversation content",reason)
+	}
+	if reason:=strings.TrimSpace(data.Candidates[0].FinishReason); reason=="PROHIBITED_CONTENT" || reason=="SPII" || reason=="SAFETY" {
+		var ratings []string
+		for _, rating := range data.Candidates[0].SafetyRatings {
+			if rating.Blocked || rating.Probability!="" { ratings=append(ratings,fmt.Sprintf("%s=%s (blocked=%t)",rating.Category,rating.Probability,rating.Blocked)) }
+		}
+		detail:="response blocked"
+		if len(ratings)>0 { detail += ": "+strings.Join(ratings,", ") }
+		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: %s (%s)",detail,reason)
 	}
 	var blocks []llm.ContentBlock
 	callIndex:=0

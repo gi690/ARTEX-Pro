@@ -94,6 +94,47 @@ type geminiCountInput struct {
 	Tools []geminiTool `json:"tools,omitempty"`
 }
 
+// fitGeminiInputToBudget preserves the full system instruction and newest turn,
+// dropping stale transcript messages first. If a single oversized old message
+// remains, it is shortened from the beginning. The task mandate stays in system.
+func (p *geminiProvider) fitInputToBudget(ctx context.Context, request geminiRequest) (geminiRequest, int, error) {
+	limit := geminiMaxInputTokens - geminiInputTokenSafetyMargin
+	count, err := p.countInputTokens(ctx, request)
+	if err != nil { return request, 0, err }
+	if count <= limit { return request, count, nil }
+	original := count
+	for len(request.Contents) > 1 && count > limit {
+		request.Contents = append([]geminiContent(nil), request.Contents[1:]...)
+		count, err = p.countInputTokens(ctx, request)
+		if err != nil { return request, 0, err }
+	}
+	// A first-turn global overview or a single pasted transcript can itself be
+	// oversized. Keep the newest tail, which contains the latest instruction.
+	for count > limit && len(request.Contents) == 1 {
+		content := &request.Contents[0]
+		changed := false
+		for i := range content.Parts {
+			part := &content.Parts[i]
+			if part.Text == "" { continue }
+			runes := []rune(part.Text)
+			if len(runes) <= 256 { continue }
+			part.Text = string(runes[len(runes)/2:])
+			changed = true
+			break
+		}
+		if !changed { break }
+		count, err = p.countInputTokens(ctx, request)
+		if err != nil { return request, 0, err }
+	}
+	if count > limit {
+		return request, count, fmt.Errorf(
+			"gemini: system instructions and newest request exceed the safe input budget: %d tokens remain after removing older conversation history; cutoff is %d. Shorten the system prompt or current request",
+			count, limit,
+		)
+	}
+	return request, original, nil
+}
+
 func (p *geminiProvider) countInputTokens(ctx context.Context, request geminiRequest) (int, error) {
 	model := strings.TrimPrefix(strings.TrimSpace(p.cfg.Model), "models/")
 	body, err := json.Marshal(geminiCountRequest{GenerateContentRequest: geminiCountInput{
@@ -219,15 +260,11 @@ func (p *geminiProvider) generate(ctx context.Context, req llm.CompletionRequest
 	if strings.TrimSpace(p.cfg.APIKey)=="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: API Key is required") }
 	if err:=p.limiter.wait(ctx); err!=nil { return llm.Message{},"",llm.Usage{},err }
 	generationRequest := p.buildRequest(req)
-	inputTokens, err := p.countInputTokens(ctx, generationRequest)
-	if err != nil { return llm.Message{}, "", llm.Usage{}, err }
-	preflightLimit := geminiMaxInputTokens - geminiInputTokenSafetyMargin
-	if inputTokens > preflightLimit {
-		return llm.Message{}, "", llm.Usage{}, fmt.Errorf(
-			"gemini: input token limit exceeded: countTokens measured %d tokens; preflight cutoff is %d to leave a %d-token safety margin under the %d-token input budget. The request was not sent to generateContent. Shorten the prompt/history or start a new conversation",
-			inputTokens, preflightLimit, geminiInputTokenSafetyMargin, geminiMaxInputTokens,
-		)
+	generationRequest, inputTokens, err := p.fitInputToBudget(ctx, generationRequest)
+	if err != nil {
+		return llm.Message{}, "", llm.Usage{}, err
 	}
+	_ = inputTokens // retained for diagnostics and future usage reporting
 	payload,err:=json.Marshal(generationRequest); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: encode request: %w",err) }
 	httpReq,err:=http.NewRequestWithContext(ctx,http.MethodPost,p.endpoint(),bytes.NewReader(payload))
 	if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: build request: %w",err) }

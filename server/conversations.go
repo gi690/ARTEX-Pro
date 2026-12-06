@@ -549,12 +549,20 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // 方式1 上传的文件(路径相对会话工作目录)
+		TokenMode   string           `json:"token_mode,omitempty"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	msg := strings.TrimSpace(req.Message)
+	if req.TokenMode == "" {
+		req.TokenMode = "low"
+	}
+	if req.TokenMode != "low" && req.TokenMode != "high" {
+		writeErr(w, 400, "token_mode must be low or high")
+		return
+	}
 	if msg == "" && len(req.Attachments) == 0 {
 		writeErr(w, 400, "消息不能为空")
 		return
@@ -615,9 +623,23 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	// conv-<id>/), matching chatUpload's landing dir and agent/chat.go's sessionWorkDir
 	// — busyKey == convBusyKey(c.ID) == "conv-<id>" == that session id.
 	baseDir := filepath.Join(s.m.dir, "sessions", busyKey)
-	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, msg)
+	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, msg, req.TokenMode)
 	writeJSON(w, 202, map[string]any{"status": "accepted"})
 }
+
+func chatTokenMode(ctx context.Context) string {
+	// WithChatTokenMode is intentionally scoped to interactive user turns.
+	// The agent package owns the context key; server only applies its turn budget
+	// by reading the request mode before invoking Chat.
+	if mode := ctx.Value(chatTokenModeServerKey{}); mode != nil {
+		if value, ok := mode.(string); ok {
+			return value
+		}
+	}
+	return "low"
+}
+
+type chatTokenModeServerKey struct{}
 
 // runConversation runs ONE agent turn on a conversation in a background goroutine
 // (each conversation is independent → parallel). Steps stream to
@@ -627,8 +649,12 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
 	// Only the human-message handler supplies this field, before adding the
 	// attachment manifest. Scheduler/retest prompts must not be labelled as users.
-	if len(userMessage) == 1 {
+	if len(userMessage) >= 1 {
 		ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: userMessage[0]})
+	}
+	if len(userMessage) >= 2 {
+		ctx = agent.WithChatTokenMode(ctx, userMessage[1])
+		ctx = context.WithValue(ctx, chatTokenModeServerKey{}, userMessage[1])
 	}
 	if !s.goBackground(func() { s.runConversationTurn(ctx, cancel, c, msg, busyKey) }) {
 		cancel(agent.AbortShutdown)
@@ -719,6 +745,9 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	}
 	pg := s.m.pg
 	maxTurns := s.agentMaxTurns(c.AgentKey)
+	if chatTokenMode(ctx) == "low" && (maxTurns <= 0 || maxTurns > 8) {
+		maxTurns = 8
+	}
 	maxDuration := time.Duration(s.agentRunSeconds(c.AgentKey)) * time.Second
 	webSearch := false
 	if a, err := pg.GetAgentByKey(c.AgentKey); err == nil && a != nil {

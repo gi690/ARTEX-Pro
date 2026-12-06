@@ -80,8 +80,8 @@ type geminiGenerationConfig struct {
 
 // Gemini input is capped before generateContent is called. countTokens is a
 // free preflight API; the limit includes system instructions, history and tools.
-const geminiMaxInputTokens = 8000
-const geminiInputTokenSafetyMargin = 512
+const geminiMaxInputTokens = 32768
+const geminiInputTokenSafetyMargin = 1024
 
 type geminiCountRequest struct {
 	GenerateContentRequest geminiCountInput `json:"generateContentRequest"`

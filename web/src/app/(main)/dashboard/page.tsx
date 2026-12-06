@@ -844,6 +844,78 @@ export default function DashboardPage() {
         </div>
       </Card>
 
+      {/* ── Google Gemini provider usage ── */}
+      <Card className="p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold">
+            <ZapIcon className="size-3.5 text-muted-foreground" />
+            Google Gemini API Usage
+          </div>
+          <span className="text-[10px] text-muted-foreground">
+            Gemini response usageMetadata · ARTEX local ledger
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: "Total requests", value: String(usageStats?.gemini?.calls ?? 0) },
+            { label: "Successful", value: String(usageStats?.gemini?.success_calls ?? 0) },
+            { label: "Errors", value: String(usageStats?.gemini?.error_calls ?? 0) },
+            { label: "Input tokens", value: fmtTokens(usageStats?.gemini?.input_tokens ?? 0) },
+            { label: "Output tokens", value: fmtTokens(usageStats?.gemini?.output_tokens ?? 0) },
+            { label: "Avg latency", value: `${usageStats?.gemini?.avg_latency_ms ?? 0} ms` },
+          ].map((item) => (
+            <div key={item.label} className="rounded-md border bg-muted/10 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">{item.label}</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums">{item.value}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-md border">
+            <div className="border-b px-3 py-2 text-[10px] font-semibold text-muted-foreground">Usage by Gemini model</div>
+            {(usageStats?.gemini?.by_model ?? []).length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">No Gemini usage recorded yet</div>
+            ) : (
+              <div className="divide-y">
+                {(usageStats?.gemini?.by_model ?? []).map((model) => (
+                  <div key={model.model} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium">{model.model}</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        {model.calls} requests · {model.error_calls} errors · {model.avg_latency_ms} ms avg
+                      </div>
+                    </div>
+                    <div className="text-right text-[10px] tabular-nums">
+                      <div>In {fmtTokens(model.input_tokens)}</div>
+                      <div>Out {fmtTokens(model.output_tokens)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="rounded-md border">
+            <div className="border-b px-3 py-2 text-[10px] font-semibold text-muted-foreground">Recent daily usage (UTC)</div>
+            {(usageStats?.gemini?.daily ?? []).length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">No daily usage recorded yet</div>
+            ) : (
+              <div className="divide-y">
+                {(usageStats?.gemini?.daily ?? []).slice(-7).reverse().map((day) => (
+                  <div key={day.date} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[10px] tabular-nums">
+                    <span className="text-muted-foreground">{day.date}</span>
+                    <span>{day.calls} requests · {day.error_calls} errors</span>
+                    <span>In {fmtTokens(day.input_tokens)} / Out {fmtTokens(day.output_tokens)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <p className="mt-3 text-[10px] text-muted-foreground">
+          Counts come from Gemini response usageMetadata and ARTEX request records. Blocked requests contribute tokens only when Google includes usageMetadata. This is not a direct import of Google AI Studio account-wide charts.
+        </p>
+      </Card>
+
       {/* ── Row 3: 活动流 | 发现 ── */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {/* 活动流 */}

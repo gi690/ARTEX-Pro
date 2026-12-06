@@ -237,6 +237,8 @@ server {
 
 内置工具、Agent 分工、参数使用原则、MCP/Skill/自定义工具说明与调用流程见 [Agent Tool Short Notes](docs/AGENT_TOOL_SHORT_NOTES.md)。
 
+主 agent 的中央协调职责、多 agent 交接协议与低 token 知识路由见 [Main Agent Coordinator](docs/MAIN_AGENT_COORDINATOR.md)。
+
 ---
 
 ## 开发

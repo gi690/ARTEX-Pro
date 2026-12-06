@@ -160,6 +160,8 @@ function Composer({
   onRemoveAttachment,
   uploading,
   allowBtw,
+  tokenMode,
+  onTokenModeChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -176,6 +178,8 @@ function Composer({
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
+  tokenMode: "low" | "high";
+  onTokenModeChange: (mode: "low" | "high") => void;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
@@ -214,6 +218,24 @@ function Composer({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1 rounded-md border p-0.5" aria-label="Token usage mode">
+          <Button
+            size="sm"
+            variant={tokenMode === "low" ? "default" : "ghost"}
+            onClick={() => onTokenModeChange("low")}
+            title="Lower output budget and shorter agent run"
+          >
+            Low Token
+          </Button>
+          <Button
+            size="sm"
+            variant={tokenMode === "high" ? "default" : "ghost"}
+            onClick={() => onTokenModeChange("high")}
+            title="Higher output budget; uses more tokens"
+          >
+            High Token
+          </Button>
+        </div>
         {leftSlot ? <div className="w-full sm:w-auto">{leftSlot}</div> : null}
         {onPickFiles && (
           <>
@@ -379,6 +401,13 @@ function DraftChat({
   const [input, setInput] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
+  const [tokenMode, setTokenMode] = React.useState<"low" | "high">(() =>
+    getLocalStorageValue("artex_chat_token_mode") === "high" ? "high" : "low",
+  );
+  function changeTokenMode(mode: "low" | "high") {
+    setTokenMode(mode);
+    setLocalStorageValue("artex_chat_token_mode", mode);
+  }
 
   // default the agent to Auto once agents load.
   React.useEffect(() => {
@@ -395,7 +424,7 @@ function DraftChat({
     setSending(true);
     try {
       const c = await api.createConversation(agentKey, "", llmProfileId);
-      await api.sendConversationMessage(c.id, msg);
+      await api.sendConversationMessage(c.id, msg, undefined, tokenMode);
       onStarted(c);
     } catch (e) {
       toast.error("发送失败：" + (e as Error).message);
@@ -462,6 +491,8 @@ function DraftChat({
         value={input}
         onChange={setInput}
         onSend={send}
+        tokenMode={tokenMode}
+        onTokenModeChange={changeTokenMode}
         disabled={sending || uploading || !agentKey}
         placeholder="输入消息，@ 引用记录，Enter 发送"
         leftSlot={
@@ -521,6 +552,13 @@ function ChatView({
   const loadingMoreRef = React.useRef(false); // guard: one scroll-up load at a time
   const [historyLoaded, setHistoryLoaded] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(false); // drives the "load earlier" hint
+  const [tokenMode, setTokenMode] = React.useState<"low" | "high">(() =>
+    getLocalStorageValue("artex_chat_token_mode") === "high" ? "high" : "low",
+  );
+  function changeTokenMode(mode: "low" | "high") {
+    setTokenMode(mode);
+    setLocalStorageValue("artex_chat_token_mode", mode);
+  }
   const agent = agents.find((a) => a.key === conv.agent_key);
   const currentProfileId = conv.llm_profile_id ?? null;
   const side = useSideQuestions(`/api/conversations/${conv.id}`);
@@ -744,7 +782,7 @@ function ChatView({
     setInput("");
     setAttachments([]);
     try {
-      await api.sendConversationMessage(conv.id, msg, atts.length ? atts : undefined);
+      await api.sendConversationMessage(conv.id, msg, atts.length ? atts : undefined, tokenMode);
       // The live loop pulls the persisted human turn immediately. Sharing that
       // fetch avoids racing a separate post-send request against the poller.
       setRunning(true);
@@ -828,6 +866,8 @@ function ChatView({
         value={input}
         onChange={setInput}
         onSend={send}
+        tokenMode={tokenMode}
+        onTokenModeChange={changeTokenMode}
         disabled={running || sending}
         allowBtw
         leftSlot={

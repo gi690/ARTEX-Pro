@@ -1109,7 +1109,7 @@ export const api = {
     id: number,
     message: string,
     attachments?: ChatAttachment[],
-    tokenMode: "low" | "high" = "low",
+    tokenMode: "low" | "high" | "ultra" = "low",
   ) => post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments, token_mode: tokenMode }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
   saveAgentPrompt: (key: string, template: string, note = "") =>

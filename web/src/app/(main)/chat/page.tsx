@@ -178,8 +178,8 @@ function Composer({
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
-  tokenMode: "low" | "high";
-  onTokenModeChange: (mode: "low" | "high") => void;
+  tokenMode: "low" | "high" | "ultra";
+  onTokenModeChange: (mode: "low" | "high" | "ultra") => void;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
@@ -234,6 +234,14 @@ function Composer({
             title="Higher output budget; uses more tokens"
           >
             High Token
+          </Button>
+          <Button
+            size="sm"
+            variant={tokenMode === "ultra" ? "default" : "ghost"}
+            onClick={() => onTokenModeChange("ultra")}
+            title="Up to 8,000 output tokens and at least 24 agent steps when a lower positive limit is configured"
+          >
+            Ultra 8K
           </Button>
         </div>
         {leftSlot ? <div className="w-full sm:w-auto">{leftSlot}</div> : null}
@@ -401,10 +409,11 @@ function DraftChat({
   const [input, setInput] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
-  const [tokenMode, setTokenMode] = React.useState<"low" | "high">(() =>
-    getLocalStorageValue("artex_chat_token_mode") === "high" ? "high" : "low",
-  );
-  function changeTokenMode(mode: "low" | "high") {
+  const [tokenMode, setTokenMode] = React.useState<"low" | "high" | "ultra">(() => {
+    const saved = getLocalStorageValue("artex_chat_token_mode");
+    return saved === "high" || saved === "ultra" ? saved : "low";
+  });
+  function changeTokenMode(mode: "low" | "high" | "ultra") {
     setTokenMode(mode);
     setLocalStorageValue("artex_chat_token_mode", mode);
   }
@@ -552,9 +561,10 @@ function ChatView({
   const loadingMoreRef = React.useRef(false); // guard: one scroll-up load at a time
   const [historyLoaded, setHistoryLoaded] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(false); // drives the "load earlier" hint
-  const [tokenMode, setTokenMode] = React.useState<"low" | "high">(() =>
-    getLocalStorageValue("artex_chat_token_mode") === "high" ? "high" : "low",
-  );
+  const [tokenMode, setTokenMode] = React.useState<"low" | "high" | "ultra">(() => {
+    const saved = getLocalStorageValue("artex_chat_token_mode");
+    return saved === "high" || saved === "ultra" ? saved : "low";
+  });
   function changeTokenMode(mode: "low" | "high") {
     setTokenMode(mode);
     setLocalStorageValue("artex_chat_token_mode", mode);

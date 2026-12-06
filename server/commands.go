@@ -101,10 +101,18 @@ func (s *Server) pgTokenByModel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 	pg := s.m.PG()
 	if pg == nil {
-		writeJSON(w, 200, map[string]any{"by_profile": []db.ProfileUsage{}, "daily": []db.ProfileDayUsage{}})
+		writeJSON(w, 200, map[string]any{
+			"by_profile": []db.ProfileUsage{}, "daily": []db.ProfileDayUsage{},
+			"gemini": db.GeminiUsageStats{ByModel: []db.GeminiModelUsage{}, Daily: []db.GeminiDailyUsage{}},
+		})
 		return
 	}
 	days := atoiDefault(r.URL.Query().Get("days"), 365)
+	gemini, err := pg.GeminiUsage(days)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	byProfile, err := pg.UsageByProfile()
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -115,7 +123,7 @@ func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"by_profile": byProfile, "daily": daily})
+	writeJSON(w, 200, map[string]any{"by_profile": byProfile, "daily": daily, "gemini": gemini})
 }
 
 // pgLLMTasks returns distinct recorded tasks with counts, for the page's task

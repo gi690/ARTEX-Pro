@@ -51,6 +51,7 @@ const MAX_TOKENS_FIELDS: { value: string; label: string }[] = [
 ];
 // 另外两种格式各自定死了字段名，选项对它们无意义，说明文案里直接讲清楚。
 const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
+  gemini: "Gemini 原生 generateContent 使用 generationConfig.maxOutputTokens；由输出上限自动映射。",
   openai:
     "上限发哪个键。max_tokens 是默认，绝大多数兼容网关只认它；OpenAI 官方推理模型（o 系列 / GPT-5）反过来只认 max_completion_tokens，收到 max_tokens 会直接报 unsupported_parameter。",
   anthropic: "仅 openai 格式可选。Anthropic 的字段名固定为 max_tokens。",
@@ -318,7 +319,7 @@ function ProfileSheet({
 }) {
   const isNew = !profile;
   const [name, setName] = React.useState("Plugged MiST-8B");
-  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses">("openai");
+  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses" | "gemini">("openai");
   const [model, setModel] = React.useState("mist-8b-uncensored");
   const [baseUrl, setBaseUrl] = React.useState("http://pl5.plugged.host:45561/v1");
   const [proxy, setProxy] = React.useState("");
@@ -347,18 +348,18 @@ function ProfileSheet({
   React.useEffect(() => {
     if (!open) return;
     setName(profile?.name ?? "Plugged MiST-8B");
-    setFormat(profile ? (profile.format === "openai" || profile.format === "openai-responses" ? profile.format : "anthropic") : "openai");
+    setFormat(profile ? (profile.format === "gemini" || profile.format === "openai" || profile.format === "openai-responses" ? profile.format : "anthropic") : "openai");
     setModel(profile?.model ?? "mist-8b-uncensored");
     setBaseUrl(profile?.base_url ?? "http://pl5.plugged.host:45561/v1");
     setProxy(profile?.proxy ?? "");
     setRps(String(profile?.rate_per_second ?? 0));
     setRpm(String(profile?.rate_per_minute ?? 0));
-    setCw(String(profile?.context_window_k ?? 8));
+    setCw(String(profile?.context_window_k ?? (profile?.format === "gemini" ? 1000 : 8)));
     setThinkingType(fromStore(profile?.thinking_type));
     setEffort(fromStore(profile?.reasoning_effort));
     setPriority(String(profile?.priority ?? 3));
     setPoolExclude(profile?.pool_exclude ?? false);
-    setStreaming(profile?.streaming ?? false);
+    setStreaming(profile?.format === "gemini" ? false : profile?.streaming ?? false);
     setMaxTokens(String(profile?.max_tokens ?? 100));
     setMaxTokensField(fromStore(profile?.max_tokens_field));
     setSessionHeaderKey(profile?.session_header_key ?? "");
@@ -475,6 +476,8 @@ function ProfileSheet({
         // 字段名开关只对 openai(Chat Completions) 有意义，其它格式一律回落到默认；
         // 后端也会再做一次同样的归一化，这里只是别让 UI 送出自相矛盾的值。
         max_tokens_field: format === "openai" ? toStore(maxTokensField) : "",
+        // Gemini Native generateContent is a single-response API, not SSE.
+        streaming: format === "gemini" ? false : streaming,
         session_header_key: sessionHeaderKey.trim(),
         retry,
       });
@@ -524,7 +527,18 @@ function ProfileSheet({
             </div>
             <div className="grid gap-2">
               <Label>格式</Label>
-              <Select value={format} onValueChange={(v) => setFormat(v as "anthropic" | "openai" | "openai-responses")}>
+              <Select value={format} onValueChange={(v) => {
+                const next = v as "anthropic" | "openai" | "openai-responses" | "gemini";
+                setFormat(next);
+                if (next === "gemini") {
+                  if (!model.trim() || model === "mist-8b-uncensored") setModel("gemini-flash-latest");
+                  if (!baseUrl.trim() || baseUrl === "http://pl5.plugged.host:45561/v1") setBaseUrl("https://generativelanguage.googleapis.com/v1beta");
+                  setCw("1000");
+                  setStreaming(false);
+                  setThinkingType(NONE);
+                  setEffort(NONE);
+                }
+              }}>
                 <SelectTrigger>
                   <SelectValue placeholder="选择格式" />
                 </SelectTrigger>
@@ -532,6 +546,7 @@ function ProfileSheet({
                   <SelectItem value="anthropic">Anthropic</SelectItem>
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
+                  <SelectItem value="gemini">Google Gemini (Native generateContent)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -543,7 +558,7 @@ function ProfileSheet({
               <Input
                 id="p-model"
                 className="font-mono"
-                placeholder="claude-opus-4-8"
+                placeholder={format === "gemini" ? "gemini-flash-latest" : "claude-opus-4-8"}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
@@ -585,11 +600,11 @@ function ProfileSheet({
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-base-url">Base URL（可选）</Label>
+            <Label htmlFor="p-base-url">{format === "gemini" ? "Gemini API Base URL" : "Base URL（可选）"}</Label>
             <Input
               id="p-base-url"
               className="font-mono"
-              placeholder="https://api.openai.com/v1"
+              placeholder={format === "gemini" ? "https://generativelanguage.googleapis.com/v1beta" : "https://api.openai.com/v1"}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
@@ -627,11 +642,11 @@ function ProfileSheet({
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-api-key">API Key（自定义 OpenAI 端点可留空）</Label>
+            <Label htmlFor="p-api-key">{format === "gemini" ? "Google Gemini API Key（必填）" : "API Key（自定义 OpenAI 端点可留空）"}</Label>
             <Input
               id="p-api-key"
               type="password"
-              placeholder={keyHint ? `已设置（${keyHint}），留空保持不变` : format === "openai" && baseUrl.trim() ? "可选；无鉴权端点留空" : "sk-…"}
+              placeholder={keyHint ? "已设置（" + keyHint + "），留空保持不变" : format === "gemini" ? "粘贴 Gemini API Key（仅保存，不自动测试）" : format === "openai" && baseUrl.trim() ? "可选；无鉴权端点留空" : "sk-…"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
             />
@@ -696,12 +711,10 @@ function ProfileSheet({
               <div className="grid gap-0.5">
                 <Label className="text-sm">流式输出 · streaming</Label>
                 <p className="text-muted-foreground text-xs">
-                  开启（默认）走流式 SSE，有运行中实时进度与实时 token 计数。 关闭则走真·非流式（stream:false，
-                  一次性返回完整响应）——可绕开部分网关糟糕的 SSE 实现（空帧 / 思考字段丢帧），
-                  代价是失去运行中的实时进度。
+                  {format === "gemini" ? "Gemini 原生 generateContent 返回完整 JSON 响应；此配置使用非流式请求，不会自动测试 API Key。" : "开启（默认）走流式 SSE，有运行中实时进度与实时 token 计数。关闭则走非流式请求，代价是失去运行中的实时进度。"}
                 </p>
               </div>
-              <Switch checked={streaming} onCheckedChange={setStreaming} aria-label="流式输出" />
+              <Switch checked={streaming} onCheckedChange={setStreaming} disabled={format === "gemini"} aria-label="流式输出" />
             </div>
           </div>
 
@@ -760,7 +773,7 @@ function ProfileSheet({
                   disabled；开启=发 enabled。与下面的强度互相独立。
                 </p>
               </div>
-              <Select value={thinkingType} onValueChange={setThinkingType}>
+              <Select value={thinkingType} onValueChange={setThinkingType} disabled={format === "gemini"}>
                 <SelectTrigger className="w-32 shrink-0">
                   <SelectValue />
                 </SelectTrigger>
@@ -781,7 +794,7 @@ function ProfileSheet({
                   字段、只靠强度即可激活思考，故可单独设置、不发送思考开关。
                 </p>
               </div>
-              <Select value={effort} onValueChange={setEffort}>
+              <Select value={effort} onValueChange={setEffort} disabled={format === "gemini"}>
                 <SelectTrigger className="w-32 shrink-0">
                   <SelectValue />
                 </SelectTrigger>
@@ -800,10 +813,10 @@ function ProfileSheet({
         </div>
 
         <div className="flex gap-2 border-t px-4 py-3">
-          <Button variant="outline" onClick={autoConnectAI} disabled={testing || loadingModels}>
+          {format !== "gemini" && <Button variant="outline" onClick={autoConnectAI} disabled={testing || loadingModels}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
             {testing ? "Connecting…" : "Auto-connect AI"}
-          </Button>
+          </Button>}
           <Button variant="outline" onClick={testConnection} disabled={testing}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
             {testing ? "测试中…" : "测试连接"}

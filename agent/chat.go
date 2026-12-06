@@ -45,6 +45,11 @@ func chatModeMaxTokens(mode string, configured int) int {
 			return configured
 		}
 		return 4096
+	case "ultra":
+		if configured > 0 && configured < 8000 {
+			return configured
+		}
+		return 8000
 	default:
 		return configured
 	}

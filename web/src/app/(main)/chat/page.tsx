@@ -565,7 +565,7 @@ function ChatView({
     const saved = getLocalStorageValue("artex_chat_token_mode");
     return saved === "high" || saved === "ultra" ? saved : "low";
   });
-  function changeTokenMode(mode: "low" | "high") {
+  function changeTokenMode(mode: "low" | "high" | "ultra") {
     setTokenMode(mode);
     setLocalStorageValue("artex_chat_token_mode", mode);
   }

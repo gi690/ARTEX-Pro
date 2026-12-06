@@ -852,9 +852,39 @@ export interface ProfileDayUsage {
 }
 
 // Response of GET /api/tokens/usage — the dashboard's "new" (llm_usage) token view.
+export interface GeminiModelUsage {
+  model: string;
+  calls: number;
+  success_calls: number;
+  error_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface GeminiDailyUsage {
+  date: string;
+  calls: number;
+  error_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface GeminiUsageStats {
+  calls: number;
+  success_calls: number;
+  error_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  avg_latency_ms: number;
+  by_model: GeminiModelUsage[];
+  daily: GeminiDailyUsage[];
+}
+
 export interface UsageStats {
   by_profile: ProfileUsage[];
   daily: ProfileDayUsage[];
+  gemini?: GeminiUsageStats;
 }
 
 // Per-model token usage for one task (GET /api/llm/records/by-model), from the

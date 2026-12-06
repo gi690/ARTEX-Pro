@@ -1,0 +1,245 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"iter"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Autumn-27/norma/llm"
+)
+
+const geminiFormat llm.Format = "gemini"
+
+type geminiProvider struct {
+	cfg Config
+	client *http.Client
+	limiter *geminiRateLimiter
+}
+
+type geminiRateLimiter struct {
+	mu sync.Mutex
+	nextSecond, nextMinute time.Time
+	secondInterval, minuteInterval time.Duration
+}
+
+func newGeminiRateLimiter(rps, rpm float64) *geminiRateLimiter {
+	l := &geminiRateLimiter{}
+	if rps > 0 { l.secondInterval = time.Duration(float64(time.Second)/rps); if l.secondInterval < time.Nanosecond { l.secondInterval = time.Nanosecond } }
+	if rpm > 0 { l.minuteInterval = time.Duration(float64(time.Minute)/rpm); if l.minuteInterval < time.Nanosecond { l.minuteInterval = time.Nanosecond } }
+	if l.secondInterval == 0 && l.minuteInterval == 0 { return nil }
+	return l
+}
+
+func (l *geminiRateLimiter) wait(ctx context.Context) error {
+	if l == nil { return nil }
+	l.mu.Lock()
+	start := time.Now()
+	if l.nextSecond.After(start) { start = l.nextSecond }
+	if l.nextMinute.After(start) { start = l.nextMinute }
+	if l.secondInterval > 0 { l.nextSecond = start.Add(l.secondInterval) }
+	if l.minuteInterval > 0 { l.nextMinute = start.Add(l.minuteInterval) }
+	l.mu.Unlock()
+	if delay := time.Until(start); delay > 0 {
+		timer := time.NewTimer(delay); defer timer.Stop()
+		select { case <-ctx.Done(): return ctx.Err(); case <-timer.C: }
+	}
+	return nil
+}
+
+type geminiRequest struct {
+	SystemInstruction *geminiContent `json:"systemInstruction,omitempty"`
+	Contents []geminiContent `json:"contents"`
+	Tools []geminiTool `json:"tools,omitempty"`
+	GenerationConfig geminiGenerationConfig `json:"generationConfig,omitempty"`
+}
+type geminiContent struct { Role string `json:"role,omitempty"`; Parts []geminiPart `json:"parts"` }
+type geminiPart struct {
+	Text string `json:"text,omitempty"`
+	Thought bool `json:"thought,omitempty"`
+	FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
+	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
+}
+type geminiFunctionCall struct { ID string `json:"id,omitempty"`; Name string `json:"name"`; Args map[string]any `json:"args,omitempty"` }
+type geminiFunctionResponse struct { ID string `json:"id,omitempty"`; Name string `json:"name"`; Response map[string]any `json:"response"` }
+type geminiTool struct { FunctionDeclarations []geminiFunctionDeclaration `json:"functionDeclarations,omitempty"` }
+type geminiFunctionDeclaration struct { Name string `json:"name"`; Description string `json:"description,omitempty"`; Parameters map[string]any `json:"parameters,omitempty"` }
+type geminiGenerationConfig struct {
+	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	Temperature *float64 `json:"temperature,omitempty"`
+	StopSequences []string `json:"stopSequences,omitempty"`
+}
+
+func (p *geminiProvider) endpoint() string {
+	return strings.TrimRight(p.cfg.BaseURL, "/") + "/models/" + url.PathEscape(p.cfg.Model) + ":generateContent"
+}
+
+func (p *geminiProvider) buildRequest(req llm.CompletionRequest) geminiRequest {
+	out := geminiRequest{
+		Contents: make([]geminiContent, 0, len(req.Messages)),
+		GenerationConfig: geminiGenerationConfig{MaxOutputTokens:req.MaxTokens, Temperature:req.Temperature, StopSequences:req.Stop},
+	}
+	var system []string
+	for _, s := range req.System { if s = strings.TrimSpace(s); s != "" { system = append(system, s) } }
+	if len(system)>0 { out.SystemInstruction = &geminiContent{Parts:[]geminiPart{{Text:strings.Join(system,"\n\n")}}} }
+
+	toolNames := map[string]string{}
+	for _, m := range req.Messages { if m.Role == llm.RoleAssistant { for _, b := range m.Content {
+		if b.Type == llm.BlockToolUse && b.ID != "" { toolNames[b.ID] = b.Name }
+	} } }
+	for _, m := range req.Messages {
+		role := "user"; if m.Role == llm.RoleAssistant { role = "model" }
+		content := geminiContent{Role:role}
+		for _, b := range m.Content {
+			switch b.Type {
+			case llm.BlockText:
+				if b.Text != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Text}) }
+			case llm.BlockThinking:
+				if b.Thinking != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Thinking, Thought:true}) }
+			case llm.BlockToolUse:
+				args := map[string]any{}
+				if len(b.Input)>0 { _ = json.Unmarshal(b.Input,&args) }
+				content.Parts = append(content.Parts,geminiPart{FunctionCall:&geminiFunctionCall{ID:b.ID,Name:b.Name,Args:args}})
+			case llm.BlockToolResult:
+				name := toolNames[b.ToolUseID]; if name=="" { name="unknown_function" }
+				response := map[string]any{"content":geminiFlattenBlocks(b.Content)}
+				if b.IsError { response["is_error"]=true }
+				content.Parts = append(content.Parts,geminiPart{FunctionResponse:&geminiFunctionResponse{ID:b.ToolUseID,Name:name,Response:response}})
+			}
+		}
+		if len(content.Parts)>0 { out.Contents = append(out.Contents,content) }
+	}
+	for _, t := range req.Tools {
+		out.Tools = append(out.Tools,geminiTool{FunctionDeclarations:[]geminiFunctionDeclaration{{
+			Name:t.Name,Description:t.Description,Parameters:sanitizeGeminiSchema(t.InputSchema),
+		}}})
+	}
+	return out
+}
+
+func geminiFlattenBlocks(blocks []llm.ContentBlock) string {
+	var b strings.Builder
+	for _, block := range blocks {
+		switch block.Type {
+		case llm.BlockText: b.WriteString(block.Text)
+		case llm.BlockThinking: b.WriteString(block.Thinking)
+		case llm.BlockToolUse: b.Write(block.Input)
+		}
+	}
+	return b.String()
+}
+
+func sanitizeGeminiSchema(schema map[string]any) map[string]any {
+	if len(schema)==0 { return nil }
+	allowed:=map[string]bool{"type":true,"format":true,"description":true,"nullable":true,"enum":true,"items":true,"properties":true,"required":true,"minItems":true,"maxItems":true,"minLength":true,"maxLength":true,"pattern":true,"minimum":true,"maximum":true,"default":true,"propertyOrdering":true,"anyOf":true}
+	out:=map[string]any{}
+	for k,v:=range schema {
+		if !allowed[k] { continue }
+		switch x:=v.(type) {
+		case map[string]any:
+			if k=="properties" {
+				props:=map[string]any{}
+				for name,item:=range x { if nested,ok:=item.(map[string]any); ok { props[name]=sanitizeGeminiSchema(nested) } }
+				out[k]=props
+			} else { out[k]=sanitizeGeminiSchema(x) }
+		case []any:
+			items:=make([]any,0,len(x))
+			for _,item:=range x { if nested,ok:=item.(map[string]any); ok { items=append(items,sanitizeGeminiSchema(nested)) } else { items=append(items,item) } }
+			out[k]=items
+		default: out[k]=v
+		}
+	}
+	return out
+}
+
+func (p *geminiProvider) generate(ctx context.Context, req llm.CompletionRequest) (llm.Message,string,llm.Usage,error) {
+	if strings.TrimSpace(p.cfg.APIKey)=="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: API Key is required") }
+	if err:=p.limiter.wait(ctx); err!=nil { return llm.Message{},"",llm.Usage{},err }
+	payload,err:=json.Marshal(p.buildRequest(req)); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: encode request: %w",err) }
+	httpReq,err:=http.NewRequestWithContext(ctx,http.MethodPost,p.endpoint(),bytes.NewReader(payload))
+	if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: build request: %w",err) }
+	httpReq.Header.Set("Content-Type","application/json")
+	httpReq.Header.Set("Accept","application/json")
+	httpReq.Header.Set("X-Goog-Api-Key",p.cfg.APIKey)
+	resp,err:=p.client.Do(httpReq); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: request failed: %w",err) }
+	defer resp.Body.Close()
+	raw,err:=io.ReadAll(io.LimitReader(resp.Body,16<<20)); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: read response: %w",err) }
+	if resp.StatusCode<200 || resp.StatusCode>=300 {
+		var apiErr struct { Error struct { Message string `json:"message"`; Status string `json:"status"` } `json:"error"` }
+		_ = json.Unmarshal(raw,&apiErr)
+		message:=strings.TrimSpace(apiErr.Error.Message); if message=="" { message=strings.TrimSpace(string(raw)) }
+		if len(message)>1500 { message=message[:1500]+"…" }
+		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: HTTP %d %s: %s",resp.StatusCode,apiErr.Error.Status,message)
+	}
+	return parseGeminiResponse(raw)
+}
+
+func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
+	var data struct {
+		Candidates []struct {
+			Content struct { Parts []struct {
+				Text string `json:"text"`
+				Thought bool `json:"thought"`
+				FunctionCall *struct { ID string `json:"id"`; Name string `json:"name"`; Args map[string]any `json:"args"` } `json:"functionCall"`
+			} `json:"parts"` } `json:"content"`
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+		UsageMetadata struct { PromptTokenCount int `json:"promptTokenCount"`; CandidatesTokenCount int `json:"candidatesTokenCount"`; CachedContentTokenCount int `json:"cachedContentTokenCount"` } `json:"usageMetadata"`
+		PromptFeedback struct { BlockReason string `json:"blockReason"` } `json:"promptFeedback"`
+	}
+	if err:=json.Unmarshal(raw,&data); err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: decode response: %w",err) }
+	if len(data.Candidates)==0 {
+		reason:=strings.TrimSpace(data.PromptFeedback.BlockReason); if reason=="" { reason="no candidate returned" }
+		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: %s",reason)
+	}
+	var blocks []llm.ContentBlock
+	callIndex:=0
+	for _,part:=range data.Candidates[0].Content.Parts {
+		if part.Text!="" { if part.Thought { blocks=append(blocks,llm.ContentBlock{Type:llm.BlockThinking,Thinking:part.Text}) } else { blocks=append(blocks,llm.TextBlock(part.Text)) } }
+		if part.FunctionCall!=nil {
+			callIndex++; id:=part.FunctionCall.ID; if id=="" { id=fmt.Sprintf("gemini-call-%d",callIndex) }
+			args,err:=json.Marshal(part.FunctionCall.Args); if err!=nil || len(args)==0 { args=[]byte("{}") }
+			blocks=append(blocks,llm.ContentBlock{Type:llm.BlockToolUse,ID:id,Name:part.FunctionCall.Name,Input:args})
+		}
+	}
+	usage:=llm.Usage{InputTokens:data.UsageMetadata.PromptTokenCount,OutputTokens:data.UsageMetadata.CandidatesTokenCount,CacheReadTokens:data.UsageMetadata.CachedContentTokenCount}
+	stop:=strings.ToLower(data.Candidates[0].FinishReason)
+	if stop=="" || stop=="stop" { stop="end_turn" }
+	for _,b:=range blocks { if b.Type==llm.BlockToolUse { stop="tool_use"; break } }
+	return llm.Message{Role:llm.RoleAssistant,Content:blocks},stop,usage,nil
+}
+
+func (p *geminiProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message,string,llm.Usage,error) {
+	return p.generate(ctx,req)
+}
+
+// Google native generateContent is a single-response call. This adapter converts
+// its completed result into ARTEX's normalized events; the UI disables the SSE
+// option for Gemini so the setting never implies token-by-token streaming.
+func (p *geminiProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent,error] {
+	return func(yield func(llm.StreamEvent,error) bool) {
+		message,stop,usage,err:=p.generate(ctx,req)
+		if err!=nil { yield(llm.StreamEvent{},err); return }
+		if !yield(llm.StreamEvent{Type:llm.SEMessageStart,Usage:llm.Usage{InputTokens:usage.InputTokens,CacheReadTokens:usage.CacheReadTokens,CacheWriteTokens:usage.CacheWriteTokens}},nil) { return }
+		for _,b:=range message.Content {
+			switch b.Type {
+			case llm.BlockText:
+				if b.Text!="" && !yield(llm.StreamEvent{Type:llm.SETextDelta,Text:b.Text},nil) { return }
+			case llm.BlockThinking:
+				if b.Thinking!="" && !yield(llm.StreamEvent{Type:llm.SEThinkingDelta,Text:b.Thinking},nil) { return }
+			case llm.BlockToolUse:
+				if !yield(llm.StreamEvent{Type:llm.SEToolUseStart,ToolID:b.ID,ToolName:b.Name},nil) { return }
+				if len(b.Input)>0 && !yield(llm.StreamEvent{Type:llm.SEToolInputJSON,Text:string(b.Input)},nil) { return }
+			}
+		}
+		if !yield(llm.StreamEvent{Type:llm.SEMessageDelta,StopReason:stop,Usage:llm.Usage{OutputTokens:usage.OutputTokens}},nil) { return }
+		yield(llm.StreamEvent{Type:llm.SEMessageStop},nil)
+	}
+}

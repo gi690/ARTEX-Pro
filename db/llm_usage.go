@@ -332,3 +332,98 @@ func ParseExpID(s string) int64 {
 	}
 	return n
 }
+
+
+// GeminiUsageStats summarizes calls recorded for native Google Gemini models.
+// It is sourced from the same always-on ledger as the dashboard token totals;
+// it is not a live read of Google's private AI Studio analytics dashboard.
+type GeminiUsageStats struct {
+	Calls         int                 `json:"calls"`
+	SuccessCalls  int                 `json:"success_calls"`
+	ErrorCalls    int                 `json:"error_calls"`
+	InputTokens   int                 `json:"input_tokens"`
+	OutputTokens  int                 `json:"output_tokens"`
+	AvgLatencyMs  int                 `json:"avg_latency_ms"`
+	ByModel       []GeminiModelUsage  `json:"by_model"`
+	Daily         []GeminiDailyUsage  `json:"daily"`
+}
+
+type GeminiModelUsage struct {
+	Model        string `json:"model"`
+	Calls        int    `json:"calls"`
+	SuccessCalls int    `json:"success_calls"`
+	ErrorCalls   int    `json:"error_calls"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	AvgLatencyMs int    `json:"avg_latency_ms"`
+}
+
+type GeminiDailyUsage struct {
+	Date         string `json:"date"`
+	Calls        int    `json:"calls"`
+	ErrorCalls   int    `json:"error_calls"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+}
+
+// GeminiUsage returns all-time totals and recent daily/model breakdowns.
+// Gemini model names are provider-native IDs such as gemini-flash-latest.
+func (d *DB) GeminiUsage(days int) (GeminiUsageStats, error) {
+	if days <= 0 { days = 30 }
+	var out GeminiUsageStats
+	err := d.QueryRow(`
+SELECT COUNT(*),
+       COUNT(*) FILTER (WHERE COALESCE(status,'') <> 'error'),
+       COUNT(*) FILTER (WHERE status = 'error'),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+       COALESCE(AVG(latency_ms),0)::INTEGER
+FROM llm_usage
+WHERE lower(COALESCE(model,'')) LIKE 'gemini%'`).Scan(
+		&out.Calls, &out.SuccessCalls, &out.ErrorCalls,
+		&out.InputTokens, &out.OutputTokens, &out.AvgLatencyMs)
+	if err != nil { return GeminiUsageStats{}, err }
+
+	rows, err := d.Query(`
+SELECT COALESCE(NULLIF(model,''),'(unknown)'), COUNT(*),
+       COUNT(*) FILTER (WHERE COALESCE(status,'') <> 'error'),
+       COUNT(*) FILTER (WHERE status = 'error'),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+       COALESCE(AVG(latency_ms),0)::INTEGER
+FROM llm_usage
+WHERE lower(COALESCE(model,'')) LIKE 'gemini%'
+GROUP BY model
+ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC, model`)
+	if err != nil { return GeminiUsageStats{}, err }
+	out.ByModel = []GeminiModelUsage{}
+	for rows.Next() {
+		var m GeminiModelUsage
+		if err := rows.Scan(&m.Model, &m.Calls, &m.SuccessCalls, &m.ErrorCalls,
+			&m.InputTokens, &m.OutputTokens, &m.AvgLatencyMs); err != nil {
+			rows.Close()
+			return GeminiUsageStats{}, err
+		}
+		out.ByModel = append(out.ByModel, m)
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return GeminiUsageStats{}, err }
+	rows.Close()
+
+	dailyRows, err := d.Query(`
+SELECT to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COUNT(*),
+       COUNT(*) FILTER (WHERE status = 'error'),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)
+FROM llm_usage
+WHERE lower(COALESCE(model,'')) LIKE 'gemini%'
+  AND ts >= now() - ($1 * interval '1 day')
+GROUP BY 1 ORDER BY 1`, days)
+	if err != nil { return GeminiUsageStats{}, err }
+	defer dailyRows.Close()
+	out.Daily = []GeminiDailyUsage{}
+	for dailyRows.Next() {
+		var day GeminiDailyUsage
+		if err := dailyRows.Scan(&day.Date, &day.Calls, &day.ErrorCalls, &day.InputTokens, &day.OutputTokens); err != nil {
+			return GeminiUsageStats{}, err
+		}
+		out.Daily = append(out.Daily, day)
+	}
+	return out, dailyRows.Err()
+}

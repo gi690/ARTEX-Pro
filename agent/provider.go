@@ -142,11 +142,12 @@ func compactionConfig(windowTokens int) *compaction.Config {
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
 //	ARTEX_LLM_BASE_URL = endpoint        (optional)
 //	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
-//	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials
+//	ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY = credentials
 func FromEnv() (Config, bool) {
 	prov := os.Getenv("ARTEX_LLM_PROVIDER")
 	anthKey := os.Getenv("ANTHROPIC_API_KEY")
 	oaiKey := os.Getenv("OPENAI_API_KEY")
+	gemKey := os.Getenv("GEMINI_API_KEY")
 
 	if prov == "" {
 		switch {
@@ -154,6 +155,8 @@ func FromEnv() (Config, bool) {
 			prov = "anthropic"
 		case oaiKey != "":
 			prov = "openai"
+		case gemKey != "":
+			prov = "gemini"
 		default:
 			return Config{}, false
 		}
@@ -179,6 +182,16 @@ func FromEnv() (Config, bool) {
 		if c.Model == "" {
 			c.Model = "gpt-5"
 		}
+	case "gemini":
+		c.Format = geminiFormat
+		c.APIKey = gemKey
+		if c.Model == "" {
+			c.Model = "gemini-flash-latest"
+		}
+		if c.BaseURL == "" {
+			c.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
+		}
+		c.Stream = false
 	default:
 		c.Format = llm.FormatAnthropic
 		c.APIKey = anthKey
@@ -219,6 +232,16 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		if c.Model == "" {
 			c.Model = "gpt-5"
 		}
+	case "gemini":
+		c.Format = geminiFormat
+		c.BaseURL = normalizeGeminiBaseURL(c.BaseURL, &c.Model)
+		if c.BaseURL == "" {
+			c.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
+		}
+		if c.Model == "" {
+			c.Model = "gemini-flash-latest"
+		}
+		c.Stream = false // native generateContent is a single-response API
 	default:
 		c.Format = llm.FormatAnthropic
 		// provider appends "/v1/messages".
@@ -228,6 +251,23 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		}
 	}
 	return c
+}
+
+// normalizeGeminiBaseURL accepts either the API root or the complete
+// /models/<model>:generateContent URL shown in Google's curl examples.
+func normalizeGeminiBaseURL(baseURL string, model *string) string {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(baseURL, ":generateContent") {
+		withoutMethod := strings.TrimSuffix(baseURL, ":generateContent")
+		if index := strings.LastIndex(withoutMethod, "/models/"); index >= 0 {
+			endpointModel := strings.TrimSpace(withoutMethod[index+len("/models/"):])
+			if *model == "" && endpointModel != "" {
+				*model = endpointModel
+			}
+			baseURL = withoutMethod[:index]
+		}
+	}
+	return strings.TrimRight(strings.TrimSuffix(baseURL, "/models"), "/")
 }
 
 // isFalsy reports whether an env-var string explicitly requests "off". Empty or
@@ -240,13 +280,15 @@ func isFalsy(s string) bool {
 	return false
 }
 
-// Provider returns the short provider name ("anthropic"/"openai").
+// Provider returns the short provider name ("anthropic"/"openai"/"gemini").
 func (c Config) Provider() string {
 	switch c.Format {
 	case llm.FormatOpenAI:
 		return "openai"
 	case llm.FormatOpenAIResponses:
 		return "openai-responses"
+	case geminiFormat:
+		return "gemini"
 	}
 	return "anthropic"
 }
@@ -258,6 +300,21 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey)
 	if err != nil {
 		return nil, err
+	}
+	if c.Format == geminiFormat {
+		if strings.TrimSpace(c.APIKey) == "" {
+			return nil, fmt.Errorf("gemini: API Key is required")
+		}
+		if c.BaseURL == "" {
+			c.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
+		}
+		if c.Model == "" {
+			c.Model = "gemini-flash-latest"
+		}
+		return &geminiProvider{
+			cfg: c, client: client,
+			limiter: newGeminiRateLimiter(c.RatePerSecond, c.RatePerMinute),
+		}, nil
 	}
 	lc := llm.Config{
 		Format:     c.Format,

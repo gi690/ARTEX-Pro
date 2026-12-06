@@ -25,7 +25,7 @@ func TestGeminiProviderUsesNativeGenerateContent(t *testing.T) {
 			system := countRequest["systemInstruction"].(map[string]any)
 			parts := system["parts"].([]any)
 			if parts[0].(map[string]any)["text"] != "Be brief." { t.Fatalf("countTokens system instruction: %#v", system) }
-			_, _ = w.Write([]byte(`{"totalTokens":12}`))
+			_, _ = w.Write([]byte(`{"totalTokens":14310}`))
 			return
 		}
 		if r.URL.Path != "/v1beta/models/gemini-flash-latest:generateContent" { t.Fatalf("path = %s", r.URL.Path) }
@@ -91,7 +91,7 @@ func TestGeminiProviderRejectsOverLimitBeforeGeneration(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1beta/models/gemini-flash-latest:countTokens":
-			_, _ = w.Write([]byte(`{"totalTokens":8001}`))
+			_, _ = w.Write([]byte(`{"totalTokens":32769}`))
 		case "/v1beta/models/gemini-flash-latest:generateContent":
 			generateCalls++
 			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"should not run"}]},"finishReason":"STOP"}]}`))
@@ -104,7 +104,7 @@ func TestGeminiProviderRejectsOverLimitBeforeGeneration(t *testing.T) {
 	provider, err := cfg.NewProvider()
 	if err != nil { t.Fatal(err) }
 	_, _, _, err = provider.Complete(context.Background(), llm.CompletionRequest{Messages: []llm.Message{llm.UserText("Say OK")}})
-	if err == nil || !strings.Contains(err.Error(), "input token limit exceeded") {
+	if err == nil || !strings.Contains(err.Error(), "safe input budget") {
 		t.Fatalf("expected input token limit error, got %v", err)
 	}
 	if generateCalls != 0 { t.Fatalf("generateContent calls = %d, want 0 when input is over the cap", generateCalls) }

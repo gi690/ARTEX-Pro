@@ -59,11 +59,12 @@ func TestGeminiConfigDefaultsAndFullEndpoint(t *testing.T) {
 
 
 func TestParseGeminiPromptProhibitedContentExplainsPromptBlock(t *testing.T) {
-	raw := []byte(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"NEGLIGIBLE","blocked":false}]}}`)
-	_, _, _, err := parseGeminiResponse(raw)
+	raw := []byte(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"NEGLIGIBLE","blocked":false}]},"usageMetadata":{"promptTokenCount":57313,"candidatesTokenCount":0}}`)
+	_, _, usage, err := parseGeminiResponse(raw)
 	if err == nil || !strings.Contains(err.Error(), "prompt blocked (PROHIBITED_CONTENT)") || !strings.Contains(err.Error(), "system instruction") {
 		t.Fatalf("expected actionable prompt-block diagnostic, got %v", err)
 	}
+	if usage.InputTokens != 57313 { t.Fatalf("blocked prompt usage lost: %+v", usage) }
 }
 
 func TestParseGeminiCandidateProhibitedContentExplainsResponseBlock(t *testing.T) {

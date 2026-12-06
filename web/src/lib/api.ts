@@ -1105,8 +1105,12 @@ export const api = {
   },
   conversationMsgDetail: (id: number, seq: number) =>
     get<{ detail: string }>(`/conversations/${id}/messages/${seq}`).then((r) => r.detail ?? ""),
-  sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[]) =>
-    post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
+  sendConversationMessage: (
+    id: number,
+    message: string,
+    attachments?: ChatAttachment[],
+    tokenMode: "low" | "high" | "ultra" = "low",
+  ) => post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments, token_mode: tokenMode }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
   saveAgentPrompt: (key: string, template: string, note = "") =>
     put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),

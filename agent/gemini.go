@@ -212,7 +212,7 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 			}
 		}
 		if detail=="" && len(ratings)>0 { detail="prompt safety ratings: "+strings.Join(ratings,", ") }
-		if detail!="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s): %s",reason,detail) }
+		if detail!="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s): %s; inspect the system instruction and conversation content",reason,detail) }
 		return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: prompt blocked (%s); inspect the system instruction and conversation content",reason)
 	}
 	if reason:=strings.TrimSpace(data.Candidates[0].FinishReason); reason=="PROHIBITED_CONTENT" || reason=="SPII" || reason=="SAFETY" {

@@ -44,6 +44,21 @@ var reasonHint = map[harness.TerminalReason]string{
 	harness.ReasonAbortedTools:      "运行在工具执行阶段被取消",
 }
 
+const providerSafetyBlockHint = "Gemini 内容安全筛查拒绝了本次提示词或内容（PROHIBITED_CONTENT）；这不是网络、鉴权或额度故障，ARTEX 不会对同一请求自动重试。请检查任务描述、已保存的角色系统提示词及对话内容，确保操作限于明确授权的资产范围，并将目标改为非破坏性、合规的验证；不要尝试绕过模型安全限制。"
+
+// IsProviderSafetyBlock identifies an explicit provider-side content-safety rejection.
+// Keep this narrow: ordinary model refusals in generated text are not transport errors.
+func IsProviderSafetyBlock(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToUpper(err.Error())
+	return strings.Contains(message, "PROHIBITED_CONTENT") ||
+		strings.Contains(message, "BLOCK_REASON_SAFETY") ||
+		strings.Contains(message, "GEMINI: PROMPT BLOCKED") ||
+		strings.Contains(message, "GEMINI: RESPONSE BLOCKED")
+}
+
 // terminalText renders a terminal event with no final text into a compact summary
 // and a Markdown detail block.
 func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (string, string) {

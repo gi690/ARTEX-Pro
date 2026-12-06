@@ -2,10 +2,12 @@ package server
 
 import (
 	"testing"
+	"errors"
 	"time"
 
 	"github.com/wpsec/ARTEX-local/agent"
 	"github.com/wpsec/ARTEX-local/db"
+	"github.com/Autumn-27/norma/harness"
 )
 
 // 没有任何配置时，解析结果必须是全零 —— 也就是 SDK 与 task_llm 各自的内置默认，
@@ -93,5 +95,18 @@ func TestRetryRuleClamp(t *testing.T) {
 	}
 	if got.StreamAttempts != 20 || got.StreamInterval != time.Hour {
 		t.Fatalf("stream=%d/%v, want the 20-attempt / 1h caps", got.StreamAttempts, got.StreamInterval)
+	}
+}
+
+func TestWorkerModelErrorDoesNotRetryProviderSafetyRejection(t *testing.T) {
+	safetyErr := errors.New("gemini: prompt blocked (PROHIBITED_CONTENT)")
+	if retryableWorkerModelError(harness.ReasonModelError, safetyErr) {
+		t.Fatal("provider safety rejection must not trigger whole-intent retries")
+	}
+	if !retryableWorkerModelError(harness.ReasonModelError, errors.New("unexpected EOF")) {
+		t.Fatal("transient transport failures should remain retryable")
+	}
+	if retryableWorkerModelError(harness.ReasonCompleted, errors.New("unexpected EOF")) {
+		t.Fatal("non-model-error terminal reasons must not be retried")
 	}
 }

@@ -64,6 +64,7 @@ type geminiContent struct { Role string `json:"role,omitempty"`; Parts []geminiP
 type geminiPart struct {
 	Text string `json:"text,omitempty"`
 	Thought bool `json:"thought,omitempty"`
+	ThoughtSignature string `json:"thoughtSignature,omitempty"`
 	FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
 }
@@ -100,13 +101,13 @@ func (p *geminiProvider) buildRequest(req llm.CompletionRequest) geminiRequest {
 		for _, b := range m.Content {
 			switch b.Type {
 			case llm.BlockText:
-				if b.Text != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Text}) }
+				if b.Text != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Text, ThoughtSignature:b.Signature}) }
 			case llm.BlockThinking:
-				if b.Thinking != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Thinking, Thought:true}) }
+				if b.Thinking != "" { content.Parts = append(content.Parts, geminiPart{Text:b.Thinking, Thought:true, ThoughtSignature:b.Signature}) }
 			case llm.BlockToolUse:
 				args := map[string]any{}
 				if len(b.Input)>0 { _ = json.Unmarshal(b.Input,&args) }; if args == nil { args = map[string]any{} }
-				content.Parts = append(content.Parts,geminiPart{FunctionCall:&geminiFunctionCall{ID:b.ID,Name:b.Name,Args:args}})
+				content.Parts = append(content.Parts,geminiPart{FunctionCall:&geminiFunctionCall{ID:b.ID,Name:b.Name,Args:args},ThoughtSignature:b.Signature})
 			case llm.BlockToolResult:
 				name := toolNames[b.ToolUseID]; if name=="" { name="unknown_function" }
 				response := map[string]any{"content":geminiFlattenBlocks(b.Content)}
@@ -187,6 +188,7 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 			Content struct { Parts []struct {
 				Text string `json:"text"`
 				Thought bool `json:"thought"`
+				ThoughtSignature string `json:"thoughtSignature"`
 				FunctionCall *struct { ID string `json:"id"`; Name string `json:"name"`; Args map[string]any `json:"args"` } `json:"functionCall"`
 			} `json:"parts"` } `json:"content"`
 			FinishReason string `json:"finishReason"`
@@ -202,11 +204,11 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 	var blocks []llm.ContentBlock
 	callIndex:=0
 	for _,part:=range data.Candidates[0].Content.Parts {
-		if part.Text!="" { if part.Thought { blocks=append(blocks,llm.ContentBlock{Type:llm.BlockThinking,Thinking:part.Text}) } else { blocks=append(blocks,llm.TextBlock(part.Text)) } }
+		if part.Text!="" { if part.Thought { blocks=append(blocks,llm.ContentBlock{Type:llm.BlockThinking,Thinking:part.Text,Signature:part.ThoughtSignature}) } else { blocks=append(blocks,llm.ContentBlock{Type:llm.BlockText,Text:part.Text,Signature:part.ThoughtSignature}) } }
 		if part.FunctionCall!=nil {
 			callIndex++; id:=part.FunctionCall.ID; if id=="" { id=fmt.Sprintf("gemini-call-%d",callIndex) }
 			callArgs:=part.FunctionCall.Args; if callArgs==nil { callArgs=map[string]any{} }; args,err:=json.Marshal(callArgs); if err!=nil || len(args)==0 { args=[]byte("{}") }
-			blocks=append(blocks,llm.ContentBlock{Type:llm.BlockToolUse,ID:id,Name:part.FunctionCall.Name,Input:args})
+			blocks=append(blocks,llm.ContentBlock{Type:llm.BlockToolUse,ID:id,Name:part.FunctionCall.Name,Input:args,Signature:part.ThoughtSignature})
 		}
 	}
 	usage:=llm.Usage{InputTokens:data.UsageMetadata.PromptTokenCount,OutputTokens:data.UsageMetadata.CandidatesTokenCount,CacheReadTokens:data.UsageMetadata.CachedContentTokenCount}

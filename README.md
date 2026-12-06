@@ -192,6 +192,7 @@ ARTEX_VERSION="$version" docker compose -f docker-compose.yml -f docker-compose.
 ```
 
 **LLM**：`export ANTHROPIC_API_KEY=sk-...`（或 `OPENAI_API_KEY`），也可在 UI 的「LLM 配置」页填写。
+Google Gemini 原生 API 也可在 UI 格式中选择 **Google Gemini (Native generateContent)**，或设置 `GEMINI_API_KEY` 与 `ARTEX_LLM_PROVIDER=gemini`。默认 Base URL：`https://generativelanguage.googleapis.com/v1beta`；默认模型：`gemini-flash-latest`。该适配器使用 `X-Goog-Api-Key` 请求头及 `models/{model}:generateContent`，不是 OpenAI Chat Completions。保存配置不会自动测试或调用 API；需要手动点击「测试连接」。
 可选：`ARTEX_LLM_PROVIDER` / `ARTEX_LLM_MODEL` / `ARTEX_LLM_BASE_URL` / `ARTEX_LLM_PROXY`。
 
 **并发**：每个任务的 work agent 数在「系统设置」里配置（默认 3）。

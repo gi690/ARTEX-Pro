@@ -1706,19 +1706,28 @@ func (s *Server) reseedMainAgentPrompt() {
 }
 
 // upgradeVerificationPrompts leaves edited prompts and their history untouched.
+// Only exact known legacy defaults are eligible; each successful upgrade is versioned.
 func (s *Server) upgradeVerificationPrompts() {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return
+	}
 	defaults := agent.BuiltinPromptSeeds()
-	for key, previous := range agent.PreviousVerificationPromptSeeds() {
+	for key, candidates := range agent.LegacyBuiltinPromptSeeds() {
 		a, err := s.m.pg.GetAgentByKey(key)
 		if err != nil || a == nil {
-			log.Printf("[prompts] %s 复核提示词升级跳过: %v", key, err)
+			log.Printf("[prompts] %s defensive prompt upgrade skipped: %v", key, err)
 			continue
 		}
-		updated, err := s.m.pg.UpgradePromptIfCurrent(a.ID, previous, defaults[key])
-		if err != nil {
-			log.Printf("[prompts] %s 复核提示词升级失败: %v", key, err)
-		} else if updated {
-			log.Printf("[prompts] %s 复核提示词已升级", key)
+		for _, previous := range candidates {
+			updated, err := s.m.pg.UpgradePromptIfCurrent(a.ID, previous, defaults[key])
+			if err != nil {
+				log.Printf("[prompts] %s defensive prompt upgrade failed: %v", key, err)
+				break
+			}
+			if updated {
+				log.Printf("[prompts] %s unchanged built-in prompt upgraded; prior version retained", key)
+				break
+			}
 		}
 	}
 }

@@ -603,18 +603,33 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// 一套发头逻辑;未配 SessionHeaderKey 的端点不读它,无副作用。
 	ctx = transcript.WithSessionID(ctx, "conntest-"+transcript.NewSessionID())
 	start := time.Now()
-	// Keep the probe small and predictable. Local OpenAI-compatible servers often
-	// have an 8K context and may stall or return an empty completion when the
-	// connection test requests an 8192-token output budget. A short English probe
-	// with a 100-token cap is sufficient to verify that the endpoint returns text.
-	reply, err := agentcore.Run(ctx, agentcore.Options{
-		Provider:       prov,
-		SystemPrompt:   []string{"You are checking the connection. Reply with OK only."},
-		PermissionMode: acperm.ModeBypass,
-		MaxTurns:       1,
-		MaxTokens:      100,
-		NonStreaming:   !c.Stream, // use the profile's configured transport mode
-	}, "Say OK")
+	var reply string
+	if c.Format == geminiFormat {
+		// Isolate Gemini connectivity from ARTEX/agentcore prompt assembly. This
+		// sends only a tiny, known-safe system instruction and one user message.
+		// A successful probe proves the key/model/endpoint work; a chat failure
+		// after that points to the actual ARTEX conversation prompt or history.
+		message, _, _, completeErr := prov.Complete(ctx, llm.CompletionRequest{
+			System: []string{"Reply with OK only."},
+			Messages: []llm.Message{llm.UserText("Say OK")},
+			MaxTokens: 100,
+		})
+		if completeErr != nil {
+			return time.Since(start), "", completeErr
+		}
+		reply = message.Text()
+	} else {
+		// Keep the probe small and predictable. Local OpenAI-compatible servers
+		// often have an 8K context and may stall with an 8192-token output budget.
+		reply, err = agentcore.Run(ctx, agentcore.Options{
+			Provider:       prov,
+			SystemPrompt:   []string{"You are checking the connection. Reply with OK only."},
+			PermissionMode: acperm.ModeBypass,
+			MaxTurns:       1,
+			MaxTokens:      100,
+			NonStreaming:   !c.Stream,
+		}, "Say OK")
+	}
 	lat := time.Since(start)
 	if err != nil {
 		return lat, "", err

@@ -98,7 +98,7 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	b.WriteString(sum)
 	b.WriteString("\n\n")
 	displayReason := terminalReasonLabel(reason)
-	fmt.Fprintf(&b, "- **终态**: `%s` - %s\n", displayReason, terminalReasonHint(reason))
+	fmt.Fprintf(&b, "- **终态**: `%s` - %s\n", displayReason, hint)
 	if aborted {
 		code, _, why, ok := AbortReason(ctx)
 		if ok {

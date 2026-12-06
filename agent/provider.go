@@ -191,6 +191,7 @@ func FromEnv() (Config, bool) {
 		if c.BaseURL == "" {
 			c.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
 		}
+		c.BaseURL = normalizeGeminiBaseURL(c.BaseURL, &c.Model)
 		c.Stream = false
 	default:
 		c.Format = llm.FormatAnthropic

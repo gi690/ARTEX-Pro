@@ -233,6 +233,12 @@ server {
 
 
 
+## Agent 工具使用说明
+
+内置工具、Agent 分工、参数使用原则、MCP/Skill/自定义工具说明与调用流程见 [Agent Tool Short Notes](docs/AGENT_TOOL_SHORT_NOTES.md)。
+
+---
+
 ## 开发
 
 ### MCP 预设试用

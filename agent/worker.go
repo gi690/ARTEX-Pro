@@ -330,18 +330,80 @@ func renderIntentTask(intent *db.Node) string {
 // must NOT widen the worker's job — it still does only its assigned intent. Its sole
 // purpose is letting the worker read context (existing facts/assets/hints)
 // so it avoids redundant work and doesn't re-derive what others already found.
+// workerOverviewText bounds free-form context so a large task graph cannot
+// consume the worker's entire model input budget before it starts its assigned job.
+func workerOverviewText(value any, maxRunes int) any {
+	text, ok := value.(string)
+	if !ok || maxRunes <= 0 {
+		return value
+	}
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func workerOverviewEntries(value any, limit, maxTextRunes int) any {
+	entries, ok := value.([]map[string]any)
+	if !ok {
+		return value
+	}
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		copyEntry := make(map[string]any, len(entry))
+		for key, value := range entry {
+			if key == "summary" || key == "text" || key == "description" || key == "goal" || key == "result_summary" {
+				copyEntry[key] = workerOverviewText(value, maxTextRunes)
+			} else {
+				copyEntry[key] = value
+			}
+		}
+		out = append(out, copyEntry)
+	}
+	return out
+}
+
 func renderWorkerGraphOverview(data map[string]any) string {
-	// coverage 是给规划者判断「哪类测得少 / 要不要扩范围」的信号，与 worker「只做领到的
-	// 那条意图、别追未覆盖的点」的职责边界相悖 → 从 worker 视图里剔除。data 是本次 worker
-	// 专属的新 map，删键不影响 planner。
-	delete(data, "coverage")
-	b, err := json.Marshal(data)
+	// Workers only need a compact awareness snapshot. The planner owns full graph
+	// traversal; sending every historical intent, cold digest and related-task
+	// overview to each worker duplicates large amounts of context on every run.
+	// Keep the current task, goals, hints, active work, recent facts and findings.
+	// Omit planner-only coverage and expandable historical/related-task payloads.
+	compact := map[string]any{}
+	for _, key := range []string{"task", "facts", "findings_total"} {
+		if value, ok := data[key]; ok {
+			compact[key] = value
+		}
+	}
+	if task, ok := compact["task"].(map[string]any); ok {
+		bounded := make(map[string]any, len(task))
+		for key, value := range task {
+			if key == "description" || key == "goal" {
+				bounded[key] = workerOverviewText(value, 600)
+			} else {
+				bounded[key] = value
+			}
+		}
+		compact["task"] = bounded
+	}
+	for key, limit := range map[string]int{
+		"goals": 5, "hints": 5, "running_intents": 5,
+		"recent_facts": 8, "finding_list": 5,
+	} {
+		if value, ok := data[key]; ok {
+			compact[key] = workerOverviewEntries(value, limit, 240)
+		}
+	}
+	b, err := json.Marshal(compact)
 	if err != nil {
 		return "" // fall back silently: the worker just won't have the global context
 	}
-	return "\n\n【全局探索态势（只读，帮你把自己这条意图放进大局看）】：\n" +
-		"下面是整个任务当前的探索概况。用途有两个：一是知道别人已发现什么，别重复；二是让你探自己这条意图时，能联想到它和全局的关系。\n" +
-		"**发散是好事**：探本意图时尽管深想、多联想。唯一的界线是——别真的动手去执行别的意图（那是别的 worker 的事，由规划者调度）。但凡你联想到有价值的线索（跨资产的联动、疑似另一条利用链的入口、全局层面的可疑点），**务必写进 fact 交规划者**——这是你重要的产出，不是可有可无。宁可多报一条让规划者判断，也别自己咽下去。\n" +
+	return "\n\n【精简全局探索态势（只读，仅用于避免重复）】：\n" +
+		"下面仅列当前任务、少量目标/提示、正在执行的意图、最近事实和已确认发现。完整历史由规划者按需查询；你仍只执行分配给你的这一条意图。\n" +
 		string(b)
 }
 

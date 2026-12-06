@@ -14,18 +14,27 @@ import (
 func TestGeminiProviderUsesNativeGenerateContent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost { t.Fatalf("method = %s, want POST", r.Method) }
-		if r.URL.Path != "/v1beta/models/gemini-flash-latest:generateContent" { t.Fatalf("path = %s", r.URL.Path) }
 		if got := r.Header.Get("X-Goog-Api-Key"); got != "test-secret" { t.Fatalf("x-goog-api-key = %q", got) }
 		if got := r.Header.Get("Authorization"); got != "" { t.Fatalf("unexpected Authorization header: %q", got) }
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil { t.Fatal(err) }
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1beta/models/gemini-flash-latest:countTokens" {
+			countRequest := body["generateContentRequest"].(map[string]any)
+			if countRequest["model"] != "models/gemini-flash-latest" { t.Fatalf("countTokens model: %#v", countRequest["model"]) }
+			system := countRequest["systemInstruction"].(map[string]any)
+			parts := system["parts"].([]any)
+			if parts[0].(map[string]any)["text"] != "Be brief." { t.Fatalf("countTokens system instruction: %#v", system) }
+			_, _ = w.Write([]byte(`{"totalTokens":12}`))
+			return
+		}
+		if r.URL.Path != "/v1beta/models/gemini-flash-latest:generateContent" { t.Fatalf("path = %s", r.URL.Path) }
 		system := body["systemInstruction"].(map[string]any)
 		parts := system["parts"].([]any)
 		if parts[0].(map[string]any)["text"] != "Be brief." { t.Fatalf("system instruction: %#v", system) }
 		contents := body["contents"].([]any)
 		if contents[0].(map[string]any)["role"] != "user" { t.Fatalf("contents: %#v", contents) }
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"OK\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":2}}"))
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":2}}`))
 	}))
 	defer server.Close()
 
@@ -73,4 +82,30 @@ func TestParseGeminiCandidateProhibitedContentExplainsResponseBlock(t *testing.T
 	if err == nil || !strings.Contains(err.Error(), "response blocked (PROHIBITED_CONTENT)") {
 		t.Fatalf("expected actionable response-block diagnostic, got %v", err)
 	}
+}
+
+
+func TestGeminiProviderRejectsOverLimitBeforeGeneration(t *testing.T) {
+	var generateCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1beta/models/gemini-flash-latest:countTokens":
+			_, _ = w.Write([]byte(`{"totalTokens":8001}`))
+		case "/v1beta/models/gemini-flash-latest:generateContent":
+			generateCalls++
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"should not run"}]},"finishReason":"STOP"}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	cfg := ConfigFrom("gemini", "gemini-flash-latest", server.URL+"/v1beta", "test-secret", "")
+	provider, err := cfg.NewProvider()
+	if err != nil { t.Fatal(err) }
+	_, _, _, err = provider.Complete(context.Background(), llm.CompletionRequest{Messages: []llm.Message{llm.UserText("Say OK")}})
+	if err == nil || !strings.Contains(err.Error(), "input token limit exceeded") {
+		t.Fatalf("expected input token limit error, got %v", err)
+	}
+	if generateCalls != 0 { t.Fatalf("generateContent calls = %d, want 0 when input is over the cap", generateCalls) }
 }

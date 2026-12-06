@@ -436,6 +436,14 @@ func isRetryableStreamError(err error) bool {
 		return false
 	}
 	s := strings.ToLower(err.Error())
+	// Gemini safety refusals and the local 8K preflight rejection are permanent
+	// for this exact payload; don't burn attempts replaying the same request.
+	if strings.Contains(s, "gemini: prompt blocked") ||
+		strings.Contains(s, "gemini: response blocked") ||
+		strings.Contains(s, "prohibited_content") ||
+		strings.Contains(s, "gemini: input token limit exceeded") {
+		return false
+	}
 	if strings.Contains(s, "too long") || strings.Contains(s, "context length") ||
 		strings.Contains(s, "context_length") || strings.Contains(s, "maximum context") ||
 		strings.Contains(s, "status 413") {

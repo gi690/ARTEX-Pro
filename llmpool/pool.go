@@ -235,6 +235,11 @@ func shouldFailover(ctx context.Context, err error) bool {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// Gemini safety refusals and local input-budget rejections are deterministic:
+	// replaying the same payload against another profile only wastes API calls.
+	if isNonRetryablePromptError(err) {
+		return false
+	}
 	switch code := statusOf(err); {
 	case code == 0:
 		return true // no status → transport-level failure (reset / DNS / timeout)
@@ -296,4 +301,21 @@ func blocksLen(bs []llm.ContentBlock) int {
 		}
 	}
 	return n
+}
+
+
+// isNonRetryablePromptError detects deterministic Gemini prompt refusals and
+// local preflight budget rejections, which must never trigger paid failover.
+func isNonRetryablePromptError(err error) bool {
+	if err == nil { return false }
+	s := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"gemini: prompt blocked",
+		"gemini: response blocked",
+		"prohibited_content",
+		"gemini: input token limit exceeded",
+	} {
+		if strings.Contains(s, marker) { return true }
+	}
+	return false
 }

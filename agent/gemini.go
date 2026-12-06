@@ -78,6 +78,60 @@ type geminiGenerationConfig struct {
 	StopSequences []string `json:"stopSequences,omitempty"`
 }
 
+// Gemini input is capped before generateContent is called. countTokens is a
+// free preflight API; the limit includes system instructions, history and tools.
+const geminiMaxInputTokens = 8000
+
+type geminiCountRequest struct {
+	GenerateContentRequest geminiCountInput `json:"generateContentRequest"`
+}
+
+type geminiCountInput struct {
+	Model string `json:"model"`
+	SystemInstruction *geminiContent `json:"systemInstruction,omitempty"`
+	Contents []geminiContent `json:"contents"`
+	Tools []geminiTool `json:"tools,omitempty"`
+}
+
+func (p *geminiProvider) countInputTokens(ctx context.Context, request geminiRequest) (int, error) {
+	model := strings.TrimPrefix(strings.TrimSpace(p.cfg.Model), "models/")
+	body, err := json.Marshal(geminiCountRequest{GenerateContentRequest: geminiCountInput{
+		Model: "models/" + model,
+		SystemInstruction: request.SystemInstruction,
+		Contents: request.Contents,
+		Tools: request.Tools,
+	}})
+	if err != nil { return 0, fmt.Errorf("gemini: encode countTokens request: %w", err) }
+	endpoint := strings.TrimSuffix(p.endpoint(), ":generateContent") + ":countTokens"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil { return 0, fmt.Errorf("gemini: build countTokens request: %w", err) }
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("X-Goog-Api-Key", p.cfg.APIKey)
+	resp, err := p.client.Do(httpReq)
+	if err != nil { return 0, fmt.Errorf("gemini: countTokens preflight failed; generation was not sent: %w", err) }
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil { return 0, fmt.Errorf("gemini: read countTokens response: %w", err) }
+	var result struct {
+		TotalTokens int `json:"totalTokens"`
+		Error struct {
+			Message string `json:"message"`
+			Status string `json:"status"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil { return 0, fmt.Errorf("gemini: decode countTokens response: %w", err) }
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		message := strings.TrimSpace(result.Error.Message)
+		if message == "" { message = strings.TrimSpace(string(raw)) }
+		if len(message) > 1000 { message = message[:1000] + "…" }
+		return 0, fmt.Errorf("gemini: countTokens preflight failed (HTTP %d %s): %s; generation was not sent", resp.StatusCode, result.Error.Status, message)
+	}
+	if result.TotalTokens < 0 { return 0, fmt.Errorf("gemini: countTokens returned an invalid token count") }
+	return result.TotalTokens, nil
+}
+
+
 func (p *geminiProvider) endpoint() string {
 	return strings.TrimRight(p.cfg.BaseURL, "/") + "/models/" + url.PathEscape(p.cfg.Model) + ":generateContent"
 }
@@ -163,7 +217,16 @@ func sanitizeGeminiSchema(schema map[string]any) map[string]any {
 func (p *geminiProvider) generate(ctx context.Context, req llm.CompletionRequest) (llm.Message,string,llm.Usage,error) {
 	if strings.TrimSpace(p.cfg.APIKey)=="" { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: API Key is required") }
 	if err:=p.limiter.wait(ctx); err!=nil { return llm.Message{},"",llm.Usage{},err }
-	payload,err:=json.Marshal(p.buildRequest(req)); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: encode request: %w",err) }
+	generationRequest := p.buildRequest(req)
+	inputTokens, err := p.countInputTokens(ctx, generationRequest)
+	if err != nil { return llm.Message{}, "", llm.Usage{}, err }
+	if inputTokens > geminiMaxInputTokens {
+		return llm.Message{}, "", llm.Usage{}, fmt.Errorf(
+			"gemini: input token limit exceeded: request contains %d input tokens; maximum is %d. The request was not sent to generateContent. Shorten the prompt/history or start a new conversation",
+			inputTokens, geminiMaxInputTokens,
+		)
+	}
+	payload,err:=json.Marshal(generationRequest); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: encode request: %w",err) }
 	httpReq,err:=http.NewRequestWithContext(ctx,http.MethodPost,p.endpoint(),bytes.NewReader(payload))
 	if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: build request: %w",err) }
 	httpReq.Header.Set("Content-Type","application/json")

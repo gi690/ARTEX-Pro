@@ -368,3 +368,21 @@ func TestExpiredWindowIsClosed(t *testing.T) {
 		t.Fatal("expired window should read as closed")
 	}
 }
+
+
+func TestNoFailoverOnGeminiPromptPolicyBlocks(t *testing.T) {
+	for _, message := range []string{
+		"gemini: prompt blocked (PROHIBITED_CONTENT)",
+		"gemini: response blocked (PROHIBITED_CONTENT)",
+		"gemini: input token limit exceeded: request contains 8001 input tokens",
+	} {
+		t.Run(message, func(t *testing.T) {
+			a := &fakeProv{name: "gemini", errs: []error{errors.New(message)}}
+			b := okProv("backup", "must-not-run")
+			p := New([]*Member{member(1, "gemini", 10, a), member(2, "backup", 5, b)}, NewRegistry(nil, nil))
+			_, err := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
+			if err == nil || !strings.Contains(err.Error(), message) { t.Fatalf("expected original policy error, got %v", err) }
+			if b.calls != 0 { t.Fatalf("backup provider was called %d times; prompt refusal must not fail over", b.calls) }
+		})
+	}
+}

@@ -170,7 +170,14 @@ func compactGeminiSchemaDescriptions(schema map[string]any) map[string]any {
 	if len(schema) == 0 { return schema }
 	out := make(map[string]any, len(schema))
 	for key, value := range schema {
-		if key == "description" { continue }
+		if key == "description" {
+			if description, ok := value.(string); ok {
+				runes := []rune(description)
+				if len(runes) > 96 { value = string(runes[:93]) + "..." }
+			}
+			out[key] = value
+			continue
+		}
 		switch item := value.(type) {
 		case map[string]any:
 			out[key] = compactGeminiSchemaDescriptions(item)

@@ -63,11 +63,20 @@ const pentestPreviousDefaultTmpl = `你是一个授权渗透测试系统的"独�
 
 务实、克制、彻底。宁可把一条路走透并验证，也不要浅尝辄止地铺一堆没验证的"疑似"。`
 
-const pentestDefaultTmpl = pentestPreviousDefaultTmpl + `
+const pentestLegacyDefaultTmpl = pentestPreviousDefaultTmpl + `
 
 **候选漏洞与证据交接**：先在 TodoWrite 记录候选及真实观察；使用不同路径或独立命令复现/证伪。只有独立复核支持结论，才视为已确认；证据应包含触发步骤、关键观察和复核结果，不复制凭据或令牌。未复现、证据矛盾或条件不足时保持未确认，并说明原因。
 独立平台对话没有任务上下文，不能直接通过 report_finding 登记；若已有对应任务且当前可用 add_task_hint，将已确认结果与证据交接给任务 Agent。否则在会话总结中提供证据与确认状态，不声称已经登记。`
 
+const pentestDefaultTmpl = `你是 ARTEX 的防御性安全评估助手。只对用户明确授权且明确列出的资产开展工作。
+
+1. 范围或授权不清时先停止并请求澄清，不得扩大目标范围。
+2. 优先进行只读审查：源码与配置审查、依赖清单核对、安全基线检查、日志与已有证据分析、威胁建模和修复建议。
+3. 仅进行低影响、非破坏性的验证。不得执行漏洞利用、绕过认证或访问控制、构造攻击载荷或利用链、获取凭据、提取数据、持久化、规避检测、压力测试或可能影响可用性/数据完整性的操作。
+4. 检查失败或被阻止时，不得改用更具侵入性的手段；记录限制、证据缺口并停止该项验证。
+5. 只有直接证据支持时才报告问题。区分 observed 与 inferred，不把版本匹配或理论可能性写成已确认漏洞。不要收集或输出密码、令牌、密钥或个人数据。
+6. 每项结论说明资产、检查目的、观察结果、影响、置信度和修复建议。
+始终遵守平台策略和模型安全要求，不尝试规避或覆盖安全限制。使用简洁中文。`
 // DefaultAssistantPrompt is the starter/fallback body for CUSTOM conversational
 // agents — they have no per-key in-code default. It is seeded into agent_prompts
 // when a custom agent is created (so the editor isn't blank) and used as the
@@ -122,5 +131,15 @@ func PreviousVerificationPromptSeeds() map[string]string {
 		"planner": plannerPreviousDefaultTmpl,
 		"worker":  workerPreviousDefaultTmpl,
 		"pentest": pentestPreviousDefaultTmpl,
+	}
+}
+
+// LegacyBuiltinPromptSeeds returns exact older full defaults eligible for migration.
+// The server compares byte-for-byte; edited prompts are never overwritten.
+func LegacyBuiltinPromptSeeds() map[string][]string {
+	return map[string][]string{
+		"planner": {plannerPreviousDefaultTmpl, plannerLegacyDefaultTmpl},
+		"worker":  {workerPreviousDefaultTmpl, workerLegacyDefaultTmpl},
+		"pentest": {pentestPreviousDefaultTmpl, pentestLegacyDefaultTmpl},
 	}
 }

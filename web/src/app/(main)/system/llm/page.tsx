@@ -471,13 +471,11 @@ function ProfileSheet({
         reasoning_effort: toStore(effort),
         priority: Number(priority) || 0,
         pool_exclude: poolExclude,
-        streaming,
+        streaming: format === "gemini" ? false : streaming,
         max_tokens: Math.max(0, Number(maxTokens) || 0),
         // 字段名开关只对 openai(Chat Completions) 有意义，其它格式一律回落到默认；
         // 后端也会再做一次同样的归一化，这里只是别让 UI 送出自相矛盾的值。
         max_tokens_field: format === "openai" ? toStore(maxTokensField) : "",
-        // Gemini Native generateContent is a single-response API, not SSE.
-        streaming: format === "gemini" ? false : streaming,
         session_header_key: sessionHeaderKey.trim(),
         retry,
       });

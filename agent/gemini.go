@@ -81,6 +81,7 @@ type geminiGenerationConfig struct {
 // Gemini input is capped before generateContent is called. countTokens is a
 // free preflight API; the limit includes system instructions, history and tools.
 const geminiMaxInputTokens = 8000
+const geminiInputTokenSafetyMargin = 512
 
 type geminiCountRequest struct {
 	GenerateContentRequest geminiCountInput `json:"generateContentRequest"`
@@ -220,10 +221,11 @@ func (p *geminiProvider) generate(ctx context.Context, req llm.CompletionRequest
 	generationRequest := p.buildRequest(req)
 	inputTokens, err := p.countInputTokens(ctx, generationRequest)
 	if err != nil { return llm.Message{}, "", llm.Usage{}, err }
-	if inputTokens > geminiMaxInputTokens {
+	preflightLimit := geminiMaxInputTokens - geminiInputTokenSafetyMargin
+	if inputTokens > preflightLimit {
 		return llm.Message{}, "", llm.Usage{}, fmt.Errorf(
-			"gemini: input token limit exceeded: request contains %d input tokens; maximum is %d. The request was not sent to generateContent. Shorten the prompt/history or start a new conversation",
-			inputTokens, geminiMaxInputTokens,
+			"gemini: input token limit exceeded: countTokens measured %d tokens; preflight cutoff is %d to leave a %d-token safety margin under the %d-token input budget. The request was not sent to generateContent. Shorten the prompt/history or start a new conversation",
+			inputTokens, preflightLimit, geminiInputTokenSafetyMargin, geminiMaxInputTokens,
 		)
 	}
 	payload,err:=json.Marshal(generationRequest); if err!=nil { return llm.Message{},"",llm.Usage{},fmt.Errorf("gemini: encode request: %w",err) }

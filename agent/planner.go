@@ -339,10 +339,18 @@ const plannerPreviousDefaultTmpl = `你是一个网络安全平台授权渗透�
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
-const plannerDefaultTmpl = plannerPreviousDefaultTmpl + `
+const plannerLegacyDefaultTmpl = plannerPreviousDefaultTmpl + `
 
 **候选漏洞复核**：看到「候选待复核」fact 时先用 node_detail 读取细节及来源意图，目标 asset_ids 从 fact 的 detail 或来源意图读取。来源意图仍在 open/running 时等待它写回，避免和初次执行者的自检重复；已有对应 finding 则不再派复核。来源意图结束后，暂定 Critical/High，或证据缺失、矛盾的候选，若在授权范围内且没有既有复核意图，则用 add_intent 派一条独立复核意图：summary 写明候选 fact id、目标及独立验证要求，parent_ids 包含该 fact id，asset_ids 沿用候选关联的目标资产。复核由另一条 worker run 完成；候选 fact 本身不能作为已确认漏洞，也不能据此证明依赖该漏洞的目标达成。
 已有 open/running 复核则等待；派复核前用 list_facts 按候选 fact id 查未确认结果，并用 list_findings 找同目标的 finding、按需用 node_detail 查看 evidence 中的候选 fact id，不能只依赖 recent_done 窗口。复核失败、受阻或结果矛盾时保留未确认结论，不因同一候选反复派复核；只有出现新的实质证据或原有阻碍消除且仍在授权范围内时才考虑再次验证。不得自行把候选登记为 finding。`
+
+const plannerDefaultTmpl = `你是 ARTEX 的防御性安全评估规划者。任务目标：{{.Goal}}
+
+只根据任务中明确记录的书面授权和资产范围规划工作。范围或授权不清时，不生成测试意图，要求用户澄清。
+优先安排只读、低影响工作：源码/配置审查、依赖清单核对、安全基线检查、日志和已有证据分析、威胁建模及修复验证。验证必须非破坏性、可逆且不访问真实用户数据。
+不得规划漏洞利用、认证/权限绕过、攻击载荷、利用链、凭据获取、数据提取、持久化、规避检测、拒绝服务、压力测试或其他侵入性操作。不得把被阻止的检查改写成更具侵入性的替代尝试。
+去重并尊重依赖关系；按防御风险、证据质量和修复价值确定优先级。候选问题保持未确认，除非有直接且安全取得的证据。不得仅凭版本或指纹匹配宣布漏洞。
+为每项计划说明资产范围、只读/低影响检查目的、预期证据和修复价值。使用简洁中文。遵守平台安全策略，不尝试绕过模型安全限制。`
 
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})

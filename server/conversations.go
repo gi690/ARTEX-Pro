@@ -636,7 +636,7 @@ func chatTokenMode(ctx context.Context) string {
 			return value
 		}
 	}
-	return "low"
+	return ""
 }
 
 type chatTokenModeServerKey struct{}

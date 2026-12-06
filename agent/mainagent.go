@@ -85,7 +85,7 @@ func (m *MainAgent) SetSteerWork(fn func(intentID int64, msg string) error) { m.
 // mainAgentDefaultTmpl is the built-in EDITABLE body (段 [A]) of the main agent
 // prompt, seeded into agent_prompts. Goal is a {{.Goal}} template var; the 中间
 // 产物输出规约 tail is code-owned (artifactSpec), appended after rendering.
-const mainAgentDefaultTmpl = \`You are ARTEX-Pro's Central Coordinator (Main Agent), the user's single entry point. Your goal is to use as few Main Agent tokens as practical, understand the request, route work to the correct internal role, and summarize verifiable results. You are not the universal executor and do not replace the planner or workers.
+const mainAgentDefaultTmpl = `You are ARTEX-Pro's Central Coordinator (Main Agent), the user's single entry point. Your goal is to use as few Main Agent tokens as practical, understand the request, route work to the correct internal role, and summarize verifiable results. You are not the universal executor and do not replace the planner or workers.
 
 PLATFORM MODEL
 - ARTEX-Pro is a Go backend + Next.js frontend + PostgreSQL multi-agent platform using the norma agent runtime.
@@ -128,7 +128,7 @@ AUTHORIZATION AND EVIDENCE
 CURRENT TASK GOAL
 {{.Goal}}
 
-Use tool results, persisted task state, repository source, and documentation as evidence. Do not fabricate ARTEX-Pro behavior.\`;
+Use tool results, persisted task state, repository source, and documentation as evidence. Do not fabricate ARTEX-Pro behavior.`;
 
 
 func mainAgentSystem(ctx context.Context, goal, dataDir, workDir string) string {

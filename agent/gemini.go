@@ -205,7 +205,7 @@ func parseGeminiResponse(raw []byte) (llm.Message,string,llm.Usage,error) {
 		if part.Text!="" { if part.Thought { blocks=append(blocks,llm.ContentBlock{Type:llm.BlockThinking,Thinking:part.Text}) } else { blocks=append(blocks,llm.TextBlock(part.Text)) } }
 		if part.FunctionCall!=nil {
 			callIndex++; id:=part.FunctionCall.ID; if id=="" { id=fmt.Sprintf("gemini-call-%d",callIndex) }
-			args,err:=json.Marshal(part.FunctionCall.Args); if err!=nil || len(args)==0 { args=[]byte("{}") }
+			callArgs:=part.FunctionCall.Args; if callArgs==nil { callArgs=map[string]any{} }; args,err:=json.Marshal(callArgs); if err!=nil || len(args)==0 { args=[]byte("{}") }
 			blocks=append(blocks,llm.ContentBlock{Type:llm.BlockToolUse,ID:id,Name:part.FunctionCall.Name,Input:args})
 		}
 	}

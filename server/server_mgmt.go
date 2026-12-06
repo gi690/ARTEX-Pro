@@ -2008,7 +2008,7 @@ func (s *Server) pgLLMPoolReset(w http.ResponseWriter, r *http.Request) {
 // the OpenAI path, it falls back to the OpenAI endpoint at the stripped root.
 func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Provider  string `json:"provider"` // "openai" | "anthropic"
+		Provider  string `json:"provider"` // "openai" | "anthropic" | "gemini"
 		BaseURL   string `json:"base_url"`
 		APIKey    string `json:"api_key"`
 		Proxy     string `json:"proxy"`
@@ -2052,6 +2052,11 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		h.Set("anthropic-version", "2023-06-01")
 		return h
 	}
+	geminiHdr := func() http.Header {
+		h := http.Header{}
+		h.Set("x-goog-api-key", apiKey)
+		return h
+	}
 
 	var candidates []candidate
 	switch provider {
@@ -2063,6 +2068,19 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 		b := strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(baseURL, "/chat/completions"), "/responses"), "/")
 		candidates = append(candidates, candidate{b + "/models", bearerHdr()})
+	case "gemini":
+		if baseURL == "" {
+			baseURL = "https://generativelanguage.googleapis.com/v1beta"
+		}
+		// Accept either the API root or Google's complete generateContent URL.
+		if strings.HasSuffix(baseURL, ":generateContent") {
+			withoutMethod := strings.TrimSuffix(baseURL, ":generateContent")
+			if index := strings.LastIndex(withoutMethod, "/models/"); index >= 0 {
+				baseURL = withoutMethod[:index]
+			}
+		}
+		baseURL = strings.TrimRight(strings.TrimSuffix(baseURL, "/models"), "/")
+		candidates = append(candidates, candidate{baseURL + "/models", geminiHdr()})
 	default: // anthropic
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"
@@ -2109,20 +2127,48 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			lastErr = fmt.Sprintf("API 返回 %d: %s", resp.StatusCode, string(body[:min(len(body), 512)]))
 			continue
 		}
-		// Both OpenAI and Anthropic return {"data": [{"id": "..."},...]}.
-		var parsed struct {
-			Data []struct {
-				ID string `json:"id"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(body, &parsed); err != nil {
-			lastErr = "解析响应失败: " + err.Error()
-			continue
-		}
-		models := make([]string, 0, len(parsed.Data))
-		for _, m := range parsed.Data {
-			if m.ID != "" {
-				models = append(models, m.ID)
+		models := make([]string, 0)
+		if provider == "gemini" {
+			var parsed struct {
+				Models []struct {
+					Name string `json:"name"`
+					SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+				} `json:"models"`
+			}
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				lastErr = "解析 Gemini 模型列表失败: " + err.Error()
+				continue
+			}
+			for _, model := range parsed.Models {
+				if model.Name == "" {
+					continue
+				}
+				supported := len(model.SupportedGenerationMethods) == 0
+				for _, method := range model.SupportedGenerationMethods {
+					if method == "generateContent" {
+						supported = true
+						break
+					}
+				}
+				if supported {
+					models = append(models, strings.TrimPrefix(model.Name, "models/"))
+				}
+			}
+		} else {
+			// OpenAI and Anthropic return {"data": [{"id": "..."},...]}.
+			var parsed struct {
+				Data []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				lastErr = "解析响应失败: " + err.Error()
+				continue
+			}
+			for _, model := range parsed.Data {
+				if model.ID != "" {
+					models = append(models, model.ID)
+				}
 			}
 		}
 		if len(models) > 0 {

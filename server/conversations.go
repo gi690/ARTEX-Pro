@@ -559,8 +559,8 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	if req.TokenMode == "" {
 		req.TokenMode = "low"
 	}
-	if req.TokenMode != "low" && req.TokenMode != "high" {
-		writeErr(w, 400, "token_mode must be low or high")
+	if req.TokenMode != "low" && req.TokenMode != "high" && req.TokenMode != "ultra" {
+		writeErr(w, 400, "token_mode must be low, high, or ultra")
 		return
 	}
 	if msg == "" && len(req.Attachments) == 0 {
@@ -747,6 +747,11 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	maxTurns := s.agentMaxTurns(c.AgentKey)
 	if chatTokenMode(ctx) == "low" && (maxTurns <= 0 || maxTurns > 8) {
 		maxTurns = 8
+	}
+	// Ultra mode guarantees a deeper multi-step run when the agent has a
+	// smaller positive step limit; an unlimited configured limit stays unlimited.
+	if chatTokenMode(ctx) == "ultra" && maxTurns > 0 && maxTurns < 24 {
+		maxTurns = 24
 	}
 	maxDuration := time.Duration(s.agentRunSeconds(c.AgentKey)) * time.Second
 	webSearch := false

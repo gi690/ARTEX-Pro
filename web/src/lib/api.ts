@@ -56,6 +56,7 @@ import type {
   JudgeUsage,
   LLMPoolStatus,
   LLMProfile,
+  KnowledgeItem,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -1072,6 +1073,22 @@ export const api = {
   updateAgent: (key: string, name: string, description = "") =>
     patch<{ ok: boolean }>(`/agents/${key}`, { name, description }),
   deleteAgent: (key: string) => del<{ deleted: string }>(`/agents/${key}`),
+
+  // ---- shared knowledge library (cross-conversation) ----
+  listKnowledge: (query = "", kind?: "note" | "checkpoint") => {
+    const q = new URLSearchParams();
+    if (query.trim()) q.set("q", query.trim());
+    if (kind) q.set("kind", kind);
+    return get<{ items: KnowledgeItem[] }>(`/knowledge?${q.toString()}`).then((r) => arr(r.items));
+  },
+  createKnowledge: (input: {
+    kind: "note" | "checkpoint"; topic: string; title: string; content: string;
+    tags: string[]; source_conversation_id?: number; checkpoint_state?: Record<string, unknown>;
+  }) => post<KnowledgeItem>("/knowledge", input),
+  updateKnowledge: (id: number, input: Partial<Pick<KnowledgeItem, "kind" | "topic" | "title" | "content" | "tags" | "checkpoint_state">>) =>
+    patch<KnowledgeItem>(`/knowledge/${id}`, input),
+  deleteKnowledge: (id: number) => del<{ deleted: number }>(`/knowledge/${id}`),
+  exportKnowledge: () => downloadBinary("/knowledge/export.md", "artex-knowledge.md"),
 
   // ---- conversations (chat page) ----
   conversations: () => get<{ conversations: Conversation[] }>("/conversations").then((r) => arr(r.conversations)),

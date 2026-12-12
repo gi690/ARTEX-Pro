@@ -416,49 +416,67 @@ func lockProfileReferenceRows(ctx context.Context, tx *sql.Tx, query string, pro
 	return locked, nil
 }
 
-// ActivateProfileByNameOrCloneActive switches the global default to targetName.
-// If that profile does not exist, it creates a copy of the currently active sourceName
-// profile first. The source profile remains intact as a rollback option. API credentials
-// and all model/thinking settings are copied only inside PostgreSQL and never returned.
-// An unconfigured target is deliberately not activated, so the app cannot be left idle.
+// ActivateProfileByNameOrCloneActive switches the global default to targetName once.
+// If the target is absent, it clones the active sourceName profile and leaves the source
+// intact as a rollback option. API credentials and model/thinking settings stay in PG.
+// A settings marker makes this a one-time migration, so later user profile choices persist.
 func (d *DB) ActivateProfileByNameOrCloneActive(sourceName, targetName string) (string, error) {
 	sourceName, targetName = strings.TrimSpace(sourceName), strings.TrimSpace(targetName)
 	if sourceName == "" || targetName == "" || strings.EqualFold(sourceName, targetName) {
 		return "", errors.New("source and target LLM profile names must be distinct and non-empty")
 	}
 
+	const migrationKey = "llm_default_todo_profile_setup_v1"
 	tx, err := d.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 
-	// Serialize this startup migration if multiple application instances start together.
+	// Serialize concurrent application startups before checking the one-time marker.
 	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, int64(7337742012)); err != nil {
 		return "", fmt.Errorf("lock default profile migration: %w", err)
 	}
+	var marker string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=$1`, migrationKey).Scan(&marker)
+	if err == nil && marker == "done" {
+		return "", nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return "", fmt.Errorf("read default profile migration marker: %w", err)
+	}
 
 	var targetID int64
-	var targetReady bool
+	var targetReady, targetIsDefault bool
 	err = tx.QueryRow(`
-SELECT id, (COALESCE(api_key,'') <> '' OR (format='openai' AND COALESCE(base_url,'') <> ''))
+SELECT id,
+       (COALESCE(api_key,'') <> '' OR (format='openai' AND COALESCE(base_url,'') <> '')),
+       is_default
 FROM llm_profiles
 WHERE lower(name)=lower($1)
 ORDER BY id
 LIMIT 1
-FOR UPDATE`, targetName).Scan(&targetID, &targetReady)
+FOR UPDATE`, targetName).Scan(&targetID, &targetReady, &targetIsDefault)
 	if err == nil {
 		if !targetReady {
 			return "target_unconfigured", nil
 		}
-		if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=false WHERE is_default AND id<>$1`, targetID); err != nil {
-			return "", fmt.Errorf("deactivate previous default LLM profile: %w", err)
+		if !targetIsDefault {
+			if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=false WHERE is_default AND id<>$1`, targetID); err != nil {
+				return "", fmt.Errorf("deactivate previous default LLM profile: %w", err)
+			}
+			if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=true WHERE id=$1`, targetID); err != nil {
+				return "", fmt.Errorf("activate target LLM profile: %w", err)
+			}
 		}
-		if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=true WHERE id=$1`, targetID); err != nil {
-			return "", fmt.Errorf("activate target LLM profile: %w", err)
+		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'done') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, migrationKey); err != nil {
+			return "", fmt.Errorf("save default profile migration marker: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return "", fmt.Errorf("commit target LLM profile activation: %w", err)
+		}
+		if targetIsDefault {
+			return "already_active", nil
 		}
 		return "activated_existing", nil
 	}
@@ -511,6 +529,9 @@ RETURNING id`, targetName, sourceID).Scan(&newID)
 	}
 	if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=true WHERE id=$1`, newID); err != nil {
 		return "", fmt.Errorf("activate cloned LLM profile: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'done') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, migrationKey); err != nil {
+		return "", fmt.Errorf("save default profile migration marker: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("commit cloned LLM profile: %w", err)

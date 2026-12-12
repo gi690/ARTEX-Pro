@@ -198,7 +198,8 @@ func PreviousVerificationPromptSeeds() map[string]string {
 	return map[string]string{
 		"planner": plannerPreviousDefaultTmpl,
 		"worker":  workerPreviousDefaultTmpl,
-		"pentest": pentestPreviousDefaultTmpl,
+		"pentest":   pentestPreviousDefaultTmpl,
+		"mainagent": mainAgentPreviousDefaultTmpl,
 	}
 }
 

@@ -265,6 +265,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.goBackground(s.discoverEmptyMCPsOnStartup)
 		logSink.SetDB(s.ctx, m.pg, s.goBackground) // restore history and track async persistence through shutdown
 	}
+	// Keep the user's requested Todo default as a distinct profile. If it does not
+	// exist yet, clone the active Artex pro profile without changing or deleting it.
+	// The API key and reasoning settings remain inside PostgreSQL and are not logged.
+	if m.pg != nil {
+		action, err := m.pg.ActivateProfileByNameOrCloneActive("Artex pro", "Todo")
+		if err != nil {
+			log.Printf("[llm] Todo default profile setup failed: %v", err)
+		} else if action != "" {
+			log.Printf("[llm] Todo default profile setup: %s", action)
+		}
+	}
 	// precedence: persisted DB config > env.
 	if cfg, ok := s.loadLLMConfig(); ok {
 		if err := s.applyLLM(cfg); err != nil {

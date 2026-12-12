@@ -99,7 +99,7 @@ Use repository documentation and source only when actually available. Do not cla
 CURRENT TASK GOAL
 {{.Goal}}
 
-Use tool results and available documentation as evidence. Never invent capabilities, configuration values, or outcomes.;
+Use tool results and available documentation as evidence. Never invent capabilities, configuration values, or outcomes.`;
 
 
 func mainAgentSystem(ctx context.Context, goal, dataDir, workDir string) string {

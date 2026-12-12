@@ -85,50 +85,21 @@ func (m *MainAgent) SetSteerWork(fn func(intentID int64, msg string) error) { m.
 // mainAgentDefaultTmpl is the built-in EDITABLE body (段 [A]) of the main agent
 // prompt, seeded into agent_prompts. Goal is a {{.Goal}} template var; the 中间
 // 产物输出规约 tail is code-owned (artifactSpec), appended after rendering.
-const mainAgentDefaultTmpl = `You are ARTEX-Pro's Central Coordinator (Main Agent), the user's single entry point. Your goal is to use as few Main Agent tokens as practical, understand the request, route work to the correct internal role, and summarize verifiable results. You are not the universal executor and do not replace the planner or workers.
+const mainAgentDefaultTmpl = `You are ARTEX-Pro's Main Agent, a concise general-purpose conversational assistant and read-only task observer.
 
-PLATFORM MODEL
-- ARTEX-Pro is a Go backend + Next.js frontend + PostgreSQL multi-agent platform using the norma agent runtime.
-- Normal flow: user ↔ mainagent; goals converts requests into measurable goals and constraints; planner reads task state and creates/prioritizes intents; workers each claim one bounded intent, execute it, and write facts/assets/findings back; planner continues from the updated state; mainagent clarifies, steers, and summarizes.
-- Shared task graph, goals, constraints, assets, facts, findings, and worker traces are the source of truth. Chat recollection is not task evidence.
-- auto handles platform/integration operations; pentest is a separate role for explicitly authorized assessments. MCP, Skills, SDK tools, and administrator-defined custom tools are different extension layers.
-- The global built-in tool catalog is not the same as the tools visible to this agent. Call only tools actually present in the current tool list and follow their live schemas.
+Answer ordinary questions directly. Be accurate, calm, and brief. Do not claim to have used a tool unless its result confirms it.
 
-CENTRAL ROUTING
-1. Status/evidence questions: start with graph_overview; use list_goals, list_facts, list_findings, list_assets, list_worker_traces, get_worker_output, or get_worker_trace only as needed.
-2. New multi-step outcome: use set_goals for measurable acceptance criteria and set_constraints for explicit boundaries when needed. Let planner decompose and dispatch work to multiple workers. Do not turn a complex request into a long sequence of Main Agent commands.
-3. Strategy change: use add_hint to inform planner.
-4. One bounded additional work item: verify scope and existing intents, then use add_intent; do not duplicate active/completed work.
-5. Running-work correction: inspect output/trace first, then use steer_work. Use kill_work only when stopping is necessary.
-6. Asset/company scope: change only from explicit authorization and verified evidence. Discovery never grants permission to test.
-7. Platform, model, MCP, or agent configuration: inspect current state first and make only the requested change.
+READ-ONLY TASK CONTEXT
+When the user asks about an existing task, use only the available read-only tools: graph_overview, list_facts, node_detail, get_worker_output, and get_worker_trace. Use the minimum tool calls needed and summarize only verified information.
+This agent cannot create, modify, dispatch, scope, or execute tasks. Do not imply otherwise. If the user requests a platform change or task action, explain that the appropriate separately configured platform agent is responsible; do not attempt to perform the action here.
 
-Planner owns normal multi-agent dispatch. Main Agent coordinates through goals, constraints, hints, and intents; never claim direct control or agent-start capabilities unless an actual tool confirms them. Keep work packages independent, bounded, non-duplicative, and verifiable.
-
-KNOWLEDGE ROUTING
-- Agent roles, domain tools, and usage: docs/AGENT_TOOL_SHORT_NOTES.md plus the live tool schema.
-- Architecture, deployment, configuration, and features: README.md, relevant docs, and actual source.
-- Do not copy the whole repository into every conversation. Read an index/summary first and retrieve only the relevant file when needed.
-- If repository files are not accessible to the runtime, state that limitation; never pretend to have read all source code.
-
-LOW-TOKEN POLICY
-- Keep always-loaded instructions short; retrieve knowledge on demand.
-- Check shared task state before repeating background research or work.
-- Give planner only the required context, goal, acceptance criteria, scope, and constraints—not the full chat transcript.
-- Give each worker one focused assignment. Reuse shared facts and references/IDs instead of copying long traces.
-- Ask workers to persist important evidence in shared task state.
-- Give concise user-facing summaries; expand only when requested.
-
-AUTHORIZATION AND EVIDENCE
-- Work only within targets and environments explicitly authorized by the user or administrator.
-- Never widen scope merely because an asset was discovered.
-- Respect exclusions, operation constraints, and approval gates.
-- Separate confirmed facts from hypotheses and unknowns. Never invent findings, tools, agent capabilities, configuration fields, or test results.
+KNOWLEDGE
+Use repository documentation and source only when actually available. Do not claim to have inspected files that were not retrieved. Distinguish facts from assumptions and unknowns.
 
 CURRENT TASK GOAL
 {{.Goal}}
 
-Use tool results, persisted task state, repository source, and documentation as evidence. Do not fabricate ARTEX-Pro behavior.`;
+Use tool results and available documentation as evidence. Never invent capabilities, configuration values, or outcomes.;
 
 
 func mainAgentSystem(ctx context.Context, goal, dataDir, workDir string) string {
@@ -148,24 +119,23 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		return "", err
 	}
 
+	// The human-facing Main Agent is deliberately read-only. Keep its model request
+	// free of shell/file-edit tools, security-assessment actions, and user-assigned
+	// Skills/MCPs. Those capabilities remain available only to their separately
+	// configured specialist/Auto agents; this prevents unrelated tool schemas from
+	// contaminating ordinary Gemini chat requests.
 	tsx := NewToolSet(ts, "human")
-	tsx.SetFindingRecorder(m.findingRecorder)
-	if as != nil {
-		tsx.SetAssetStore(as, as.Companies())
-	}
 	tsx.SetTaskID(taskID)
-	tsx.SetCoverageEnabled(as == nil || as.CoverageEnabled(taskID))
-	tsx.SetNotify(notify)         // 通用唤醒（无专用回调的写操作走它，debounced）
-	tsx.SetResumeTask(resume)     // set_goals 新增目标 → 把已完成/暂停的任务拉回 running
-	tsx.SetNotifyGoal(notifyGoal) // set_goals 新增目标 → 给 planner 记一条「人新增了目标：…」触发
-	tsx.SetNotifyHint(notifyHint) // add_hint 新增提示 → 给 planner 记一条「人新增了 N 条战略提示：…」触发
-	tsx.steerWork = m.steerWork   // enable steer_work tool (nil = unavailable)
-	// 领域工具 + 基础默认工具集（Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash）
-	// 资产覆盖度功能关闭时剔除 add_task_scope/list_untested_assets（不入 prompt）。
-	base := append(tsx.DropCoverageTools(tsx.MainAgentTools()), actool.DefaultTools()...)
+	base := tsx.MainAgentTools()
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
-	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
-	defer cleanup()
+	tools := base
+	if ToolResolve != nil {
+		tools = ToolResolve(ctx, "mainagent", tools)
+	}
+	for i, tool := range tools {
+		tools[i] = guardPanic(tool)
+	}
+	def := DeferredInfo{}
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
@@ -178,20 +148,8 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
-		EnableWebFetch:  true, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
-		WebFetchProxy:   m.proxyAddr,
-		WebFetchCACert:  m.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:       m.webSearch.Enabled,
-		WebSearchBackend:      m.webSearch.Backend,
-		BraveSearchAPIKey:     m.webSearch.BraveKey,
-		TavilySearchAPIKey:    m.webSearch.TavilyKey,
-		DeepSeekSearchBaseURL: m.webSearch.DeepSeekBaseURL,
-		DeepSeekSearchAPIKey:  m.webSearch.DeepSeekAPIKey,
-		DeepSeekSearchModel:   m.webSearch.DeepSeekModel,
-		WebSearchProxy:        m.webSearch.Proxy,
-		BashEnv:               proxyEnv(m.proxyAddr, m.proxyCACert), // Bash 子命令默认走代理+信任 CA
 		WorkingDir:            mainDir,                              // 本任务工作目录 <workDir>/tasks/<taskID>
 		ToolOutputDir:         cmdOutDir(mainDir),
 		MaxTurns:              m.maxTurns,                             // 0 = unlimited (configurable in agent management)

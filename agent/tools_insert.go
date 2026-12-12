@@ -662,22 +662,15 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 
 // MainAgentTools returns the human-interface tool set.
 func (t *ToolSet) MainAgentTools() []actool.CoreTool {
+	// Keep only passive task-state inspection in the human-facing coordinator.
+	// Mutating task controls and all assessment/asset-write tools stay with the
+	// separately configured specialist and Auto agents.
 	return []actool.CoreTool{
-		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
-		t.expandDigest(), // cold-digest §6.1
-		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.addHint(), t.addIntent(),
-		// steer_work：人可对某条正在运行的意图(work)实时注入纠偏指令（不打断、不丢进展）。
-		t.steerWorkTool(),
-		// set_goals：人可在运行时给本任务补一个新的最终目标（规划者据此重判是否达成）。
-		t.setGoals(),
-		// set_constraints：人可在运行时给本任务补/改操作约束（allow/deny），约束 planner/worker 的探索边界。
-		t.setConstraints(),
-		// asset management (handlers guard nil store internally)
-		t.insertAssets(), t.addCompanyScope(), t.listAssets(),
-		t.addFinding(), t.recordFact(),
-		t.addTaskScope(),
-		// list_untested_assets：按需查本任务范围内未测资产(类型+分页)，自行决定补测。
-		t.listUntestedAssets(),
+		t.graphOverview(),
+		t.listFacts(),
+		t.nodeDetail(),
+		t.getWorkerOutput(),
+		t.getWorkerTrace(),
 	}
 }
 

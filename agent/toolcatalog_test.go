@@ -22,7 +22,7 @@ func TestBuiltinToolSeeds(t *testing.T) {
 		}
 		byKey[s.Key] = s
 	}
-	// record_fact is bound to worker (also mainagent, which can log confirmed facts).
+	// record_fact remains bound to worker; the human-facing Main Agent is read-only.
 	rf, ok := byKey["record_fact"]
 	hasWorker := false
 	for _, a := range rf.Agents {
@@ -32,6 +32,11 @@ func TestBuiltinToolSeeds(t *testing.T) {
 	}
 	if !ok || !hasWorker {
 		t.Errorf("record_fact agents = %v, want to include worker", rf.Agents)
+	}
+	for _, a := range rf.Agents {
+		if a == "mainagent" {
+			t.Errorf("record_fact must not be bound to read-only mainagent: %v", rf.Agents)
+		}
 	}
 	// add_task_scope is bound to the planner (deliberate scope widening).
 	if ts, ok := byKey["add_task_scope"]; !ok || len(ts.Agents) == 0 {
@@ -80,5 +85,33 @@ func TestDecorateToolInjectsDefaults(t *testing.T) {
 	}
 	if seen["limit"] != float64(9) {
 		t.Errorf("limit = %v, want 9 (no override)", seen["limit"])
+	}
+}
+
+
+// TestMainAgentToolsAreReadOnly verifies the human-facing coordinator cannot
+// mutate task state or invoke assessment/asset-write tools. Specialist agents
+// retain their independent tool sets.
+func TestMainAgentToolsAreReadOnly(t *testing.T) {
+	tools := NewToolSet(nil, "human").MainAgentTools()
+	allowed := map[string]bool{
+		"graph_overview": true,
+		"list_facts": true,
+		"node_detail": true,
+		"get_worker_output": true,
+		"get_worker_trace": true,
+	}
+	if len(tools) != len(allowed) {
+		t.Fatalf("MainAgentTools returned %d tools, want %d", len(tools), len(allowed))
+	}
+	for _, tool := range tools {
+		name := tool.Name()
+		if !allowed[name] {
+			t.Errorf("unexpected Main Agent tool %q", name)
+		}
+		delete(allowed, name)
+	}
+	for name := range allowed {
+		t.Errorf("missing read-only Main Agent tool %q", name)
 	}
 }

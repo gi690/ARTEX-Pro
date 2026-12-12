@@ -82,3 +82,31 @@ func TestDecorateToolInjectsDefaults(t *testing.T) {
 		t.Errorf("limit = %v, want 9 (no override)", seen["limit"])
 	}
 }
+
+
+// TestMainAgentToolsAreReadOnly verifies the human-facing coordinator cannot
+// mutate task state or invoke assessment/asset-write tools. Specialist agents
+// retain their independent tool sets.
+func TestMainAgentToolsAreReadOnly(t *testing.T) {
+	tools := NewToolSet(nil, "human").MainAgentTools()
+	allowed := map[string]bool{
+		"graph_overview": true,
+		"list_facts": true,
+		"node_detail": true,
+		"get_worker_output": true,
+		"get_worker_trace": true,
+	}
+	if len(tools) != len(allowed) {
+		t.Fatalf("MainAgentTools returned %d tools, want %d", len(tools), len(allowed))
+	}
+	for _, tool := range tools {
+		name := tool.Name()
+		if !allowed[name] {
+			t.Errorf("unexpected Main Agent tool %q", name)
+		}
+		delete(allowed, name)
+	}
+	for name := range allowed {
+		t.Errorf("missing read-only Main Agent tool %q", name)
+	}
+}

@@ -338,6 +338,110 @@ func hasSkillName(names []string, target string) bool {
 	return false
 }
 
+func TestActivateProfileByNameOrCloneActive(t *testing.T) {
+	t.Run("clone and preserve source", func(t *testing.T) {
+		d, err := Open(isolatedTestDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := d.Close(); err != nil {
+				t.Errorf("close database: %v", err)
+			}
+		})
+
+		sourceID, err := d.SaveProfile(&LLMProfile{
+			Name: "Artex pro", Format: "openai", BaseURL: "http://127.0.0.1:8000/v1",
+			Model: "test-model", APIKey: "test-secret", ReasoningEffort: "medium",
+			ThinkingType: "enabled", ContextWindowK: 64, MaxTokens: 1024,
+			MaxTokensField: "max_tokens", Streaming: false,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.SetActiveProfile(sourceID); err != nil {
+			t.Fatal(err)
+		}
+
+		action, err := d.ActivateProfileByNameOrCloneActive("Artex pro", "Todo")
+		if err != nil || action != "cloned_active" {
+			t.Fatalf("clone active profile: action=%q err=%v", action, err)
+		}
+		todo, err := d.ActiveProfile()
+		if err != nil || todo == nil {
+			t.Fatalf("active Todo profile: profile=%+v err=%v", todo, err)
+		}
+		if todo.Name != "Todo" || todo.ID == sourceID || todo.Model != "test-model" ||
+			todo.APIKey != "test-secret" || todo.ReasoningEffort != "medium" ||
+			todo.ThinkingType != "enabled" || todo.ContextWindowK != 64 ||
+			todo.MaxTokens != 1024 || todo.Streaming {
+			t.Fatalf("cloned profile lost source settings: %+v", todo)
+		}
+		original, err := d.ProfileByID(sourceID)
+		if err != nil || original == nil || original.Name != "Artex pro" || original.IsDefault {
+			t.Fatalf("source profile should remain intact as inactive rollback: profile=%+v err=%v", original, err)
+		}
+
+		// Later user selections must not be overwritten by the one-time migration.
+		if err := d.SetActiveProfile(sourceID); err != nil {
+			t.Fatal(err)
+		}
+		action, err = d.ActivateProfileByNameOrCloneActive("Artex pro", "Todo")
+		active, activeErr := d.ActiveProfile()
+		if err != nil || action != "" || activeErr != nil || active == nil || active.ID != sourceID {
+			t.Fatalf("one-time migration overrode a later selection: action=%q active=%+v errors=%v/%v", action, active, err, activeErr)
+		}
+	})
+
+	t.Run("activate existing target once", func(t *testing.T) {
+		d, err := Open(isolatedTestDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := d.Close(); err != nil {
+				t.Errorf("close database: %v", err)
+			}
+		})
+
+		sourceID, err := d.SaveProfile(&LLMProfile{
+			Name: "Artex pro", Format: "openai", BaseURL: "http://127.0.0.1:8000/v1",
+			Model: "source-model", APIKey: "source-secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		todoID, err := d.SaveProfile(&LLMProfile{
+			Name: "Todo", Format: "openai", BaseURL: "http://127.0.0.1:9000/v1",
+			Model: "todo-model", APIKey: "todo-secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.SetActiveProfile(sourceID); err != nil {
+			t.Fatal(err)
+		}
+
+		action, err := d.ActivateProfileByNameOrCloneActive("Artex pro", "Todo")
+		if err != nil || action != "activated_existing" {
+			t.Fatalf("activate existing Todo profile: action=%q err=%v", action, err)
+		}
+		active, err := d.ActiveProfile()
+		if err != nil || active == nil || active.ID != todoID || active.Model != "todo-model" {
+			t.Fatalf("active profile=%+v, want existing Todo id=%d (err=%v)", active, todoID, err)
+		}
+
+		if err := d.SetActiveProfile(sourceID); err != nil {
+			t.Fatal(err)
+		}
+		action, err = d.ActivateProfileByNameOrCloneActive("Artex pro", "Todo")
+		active, activeErr := d.ActiveProfile()
+		if err != nil || action != "" || activeErr != nil || active == nil || active.ID != sourceID {
+			t.Fatalf("one-time migration overrode a later selection: action=%q active=%+v errors=%v/%v", action, active, err, activeErr)
+		}
+	})
+}
+
 func TestConfigStores(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

@@ -22,7 +22,7 @@ func TestBuiltinToolSeeds(t *testing.T) {
 		}
 		byKey[s.Key] = s
 	}
-	// record_fact is bound to worker (also mainagent, which can log confirmed facts).
+	// record_fact remains bound to worker; the human-facing Main Agent is read-only.
 	rf, ok := byKey["record_fact"]
 	hasWorker := false
 	for _, a := range rf.Agents {
@@ -32,6 +32,11 @@ func TestBuiltinToolSeeds(t *testing.T) {
 	}
 	if !ok || !hasWorker {
 		t.Errorf("record_fact agents = %v, want to include worker", rf.Agents)
+	}
+	for _, a := range rf.Agents {
+		if a == "mainagent" {
+			t.Errorf("record_fact must not be bound to read-only mainagent: %v", rf.Agents)
+		}
 	}
 	// add_task_scope is bound to the planner (deliberate scope widening).
 	if ts, ok := byKey["add_task_scope"]; !ok || len(ts.Agents) == 0 {
